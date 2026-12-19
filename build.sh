@@ -57,13 +57,18 @@ TMP_BIN_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_BIN_DIR"' EXIT
 
 echo "==> Compiling arm64 slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
+/usr/bin/swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
 
-echo "==> Compiling x86_64 (Intel) slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_x86_64"
+if [ "${KUROCAT_ARM64_ONLY:-0}" = "1" ]; then
+    echo "==> Packaging arm64-only binary..."
+    cp "$TMP_BIN_DIR/${APP_NAME}_arm64" "$MACOS_DIR/$APP_NAME"
+else
+    echo "==> Compiling x86_64 (Intel) slice (macOS 11.0+)..."
+    /usr/bin/swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_x86_64"
 
-echo "==> Creating Universal binary (arm64 + x86_64)..."
-lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+    echo "==> Creating Universal binary (arm64 + x86_64)..."
+    lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+fi
 strip -x "$MACOS_DIR/$APP_NAME"
 lipo -info "$MACOS_DIR/$APP_NAME"
 
@@ -73,20 +78,23 @@ lipo -info "$MACOS_DIR/$APP_NAME"
 MRA_SRC="$ROOT/third_party/mediaremote-adapter"
 MRA_BUILD="$TMP_BIN_DIR/mediaremote-adapter"
 FRAMEWORKS_DIR="$CONTENTS/Frameworks"
-if ! command -v cmake >/dev/null 2>&1; then
-    echo "[ERROR] cmake is required to build the Now Playing adapter (brew install cmake)." >&2
-    exit 1
+HAS_MRA=0
+if command -v cmake >/dev/null 2>&1; then
+    echo "==> Building MediaRemoteAdapter (universal, macOS 11.0+)..."
+    cmake -S "$MRA_SRC" -B "$MRA_BUILD" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 >/dev/null
+    cmake --build "$MRA_BUILD" -j 4 >/dev/null
+    rm -rf "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
+    mkdir -p "$FRAMEWORKS_DIR"
+    cp -R "$MRA_BUILD/MediaRemoteAdapter.framework" "$FRAMEWORKS_DIR/"
+    cp "$MRA_BUILD/MediaRemoteAdapterTestClient" "$MACOS_DIR/"
+    cp "$MRA_SRC/bin/mediaremote-adapter.pl" "$RES_DIR/"
+    cp "$MRA_SRC/LICENSE" "$RES_DIR/mediaremote-adapter-LICENSE.txt"  # BSD-3: notice ships with the binaries
+    HAS_MRA=1
+else
+    echo "==> WARNING: cmake not found — skipping MediaRemoteAdapter (fallback mode, NowPlayingMonitor skips adapter cleanly)." >&2
+    rm -rf "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework" "$MACOS_DIR/MediaRemoteAdapterTestClient"
 fi
-echo "==> Building MediaRemoteAdapter (universal, macOS 11.0+)..."
-cmake -S "$MRA_SRC" -B "$MRA_BUILD" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 >/dev/null
-cmake --build "$MRA_BUILD" -j 4 >/dev/null
-rm -rf "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
-mkdir -p "$FRAMEWORKS_DIR"
-cp -R "$MRA_BUILD/MediaRemoteAdapter.framework" "$FRAMEWORKS_DIR/"
-cp "$MRA_BUILD/MediaRemoteAdapterTestClient" "$MACOS_DIR/"
-cp "$MRA_SRC/bin/mediaremote-adapter.pl" "$RES_DIR/"
-cp "$MRA_SRC/LICENSE" "$RES_DIR/mediaremote-adapter-LICENSE.txt"  # BSD-3: notice ships with the binaries
 
 # Keep a consistent signing identity across builds so macOS can match privacy grants.
 # Switching identities can require granting Input Monitoring again. Order of preference:
@@ -112,9 +120,11 @@ fi
 # `--identifier` would stamp com.chanke.kurocat onto the nested framework too.)
 sign_bundle() {
     local identity="$1"
-    codesign --force --sign "$identity" "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
-    codesign --force --sign "$identity" --identifier "com.chanke.kurocat.mediaremote-testclient" \
-        "$MACOS_DIR/MediaRemoteAdapterTestClient"
+    if [ "$HAS_MRA" = "1" ]; then
+        codesign --force --sign "$identity" "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
+        codesign --force --sign "$identity" --identifier "com.chanke.kurocat.mediaremote-testclient" \
+            "$MACOS_DIR/MediaRemoteAdapterTestClient"
+    fi
     codesign --force --sign "$identity" --identifier "com.chanke.kurocat" "$APP_BUNDLE"
 }
 

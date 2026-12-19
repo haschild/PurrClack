@@ -1,5 +1,8 @@
 .DS_Store
 KuroCat.app/
+PurrClack.app/
+*.dSYM/
+.build/
 LiveDemos/
 windows/*.exe
 windows/build/

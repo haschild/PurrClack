@@ -97,7 +97,7 @@ enum CatRenderer {
 
     private static func usesPatternedMuzzle(_ skin: SkinSpec) -> Bool {
         guard skin.palette.nose == nil && skin.palette.mouth == nil else { return false }
-        if skin.builtIn { return skin.id == "builtin:2" || skin.id == "builtin:3" }
+        if skin.builtIn { return skin.id == "builtin:2" || skin.id == "builtin:3" || skin.id == "builtin:4" }
         return skin.author == "KuroCat" && skin.palette.belly != nil && !skin.marks.isEmpty && !skin.idleLegsTinted
     }
 
@@ -909,7 +909,7 @@ enum CatRenderer {
         let fallShiftX: CGFloat = dizzyFall * 56.0
         let fallShiftY: CGFloat = dizzyFall * 20.0
         let baseHead = headPosition(physics, skin: skin)
-        let sharedSleepHead = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(skin.id)
+        let sharedSleepHead = ["builtin:0", "builtin:1", "builtin:2", "builtin:3", "builtin:4"].contains(skin.id)
             ? (standardBuild.headLift - build(skin).headLift) * lieS : 0
         let localHeadCenter = CGPoint(x: baseHead.x - lieS * 4.0, y: baseHead.y + lieS * 60.0 + sharedSleepHead)
         let holdingGamepad = skin.supportsGamepad && physics.holdsGamepad
@@ -1406,12 +1406,33 @@ enum CatRenderer {
         headPosition(physics, skin: SkinSpec.builtIn(coat))
     }
 
+    /// Planted-seat spine bend: keeps the cushion base (y ≈ 12) firmly grounded on the keyboard
+    /// while leaning the entire upper back, waist, shoulders and coat marks in one continuous arc.
+    private static func spineOffset(rx: CGFloat, ry: CGFloat, c: CGFloat, s: CGFloat) -> CGPoint {
+        let h = max(0.0, min(1.0, (12.0 - ry) / 112.0))
+        return CGPoint(
+            x: rx * c - ry * s,
+            y: rx * s * (0.25 + 0.75 * h) + ry * c
+        )
+    }
+
+    /// 3/4 cylindrical perspective wrap for body coat marks when the torso turns in place (bodyYaw).
+    private static func cylindricalBodyX(_ lx: CGFloat, bodyYaw: CGFloat) -> CGFloat {
+        guard abs(bodyYaw) > 0.001 else { return lx }
+        let r: CGFloat = 54.0
+        let clamped = max(-r, min(r, lx))
+        let z = sqrt(max(0.0, r * r - clamped * clamped))
+        let a = bodyYaw * 0.52
+        return lx + (clamped * (cos(a) - 1.0) + z * sin(a))
+    }
+
     static func headPosition(_ physics: CatPhysics, skin: SkinSpec) -> CGPoint {
         let headLift: CGFloat = build(skin).headLift
         let scruff = max(0, min(1, physics.scruffDrag.value))
+        let bTilt = physics.bodyTilt.value
         return CGPoint(
-            x: CatPhysics.seatAnchor.x + physics.bodyShiftX.value + physics.bodyTilt.value * 36 + physics.headYaw.value * KuroRig.headShiftPerYaw,
-            y: 126 + headLift + physics.headOffsetY.value + physics.headPitch.value * 4.8 + physics.breathingOffset * 1.1 - scruff * 22.0
+            x: CatPhysics.seatAnchor.x + physics.bodyShiftX.value + sin(bTilt) * 98.0 + physics.headYaw.value * KuroRig.headShiftPerYaw,
+            y: 126 + headLift + physics.headOffsetY.value + (1.0 - cos(bTilt)) * 88.0 + physics.headPitch.value * 4.8 + physics.breathingOffset * 1.1 - scruff * 22.0
         )
     }
 
@@ -2504,8 +2525,9 @@ enum CatRenderer {
     private struct BodyTransform {
         let sxUnit: CGFloat, sxTotal: CGFloat, sy: CGFloat
         let c: CGFloat, s: CGFloat
+        let bodyYaw: CGFloat
 
-        init(bodyWidth: CGFloat, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat) {
+        init(bodyWidth: CGFloat, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat, bodyYaw: CGFloat = 0) {
             let lie = max(0.0, min(1.0, lieIntensity))
             let lieS = lie * lie * (3.0 - 2.0 * lie)
             self.sy = bodySquash * (1.0 - lieS * KuroRig.lieSquash)
@@ -2514,13 +2536,13 @@ enum CatRenderer {
             self.sxTotal = bodyWidth * sx
             self.c = cos(bodyTilt)
             self.s = sin(bodyTilt)
+            self.bodyYaw = bodyYaw
         }
 
         func mapRelative(_ p: CGPoint) -> CGPoint {
-            let rx = p.x * sxTotal
+            let rx = CatRenderer.cylindricalBodyX(p.x, bodyYaw: bodyYaw) * sxTotal
             let ry = p.y * sy
-            return CGPoint(x: rx * c - ry * s,
-                           y: rx * s + ry * c)
+            return CatRenderer.spineOffset(rx: rx, ry: ry, c: c, s: s)
         }
     }
 
@@ -2573,6 +2595,7 @@ enum CatRenderer {
         let bodySquash: CGFloat
         let lieIntensity: CGFloat
         let bodyTilt: CGFloat
+        let bodyYaw: CGFloat
     }
 
     private struct BodyGeometryEntry {
@@ -3304,8 +3327,8 @@ enum CatRenderer {
         return entry
     }
 
-    private static func buildBodyGeometry(skin: SkinSpec, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat) -> BodyGeometryEntry {
-        let t = BodyTransform(bodyWidth: skin.shape.bodyWidth, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt)
+    private static func buildBodyGeometry(skin: SkinSpec, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat, bodyYaw: CGFloat = 0) -> BodyGeometryEntry {
+        let t = BodyTransform(bodyWidth: skin.shape.bodyWidth, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt, bodyYaw: bodyYaw)
         var bodyRegions: [(path: CGPath, color: CGColor)] = []
         for region in skin.regions where region.space == .body {
             bodyRegions.append((polyline(region.flat, closed: true) { t.mapRelative($0) }, sc(region.fill, skin).cgColor))
@@ -3319,9 +3342,9 @@ enum CatRenderer {
         return BodyGeometryEntry(bodyRegions: bodyRegions, markPaths: markPaths, markColors: markColors)
     }
 
-    private static func cachedBodyGeometry(skin: SkinSpec, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat) -> BodyGeometryEntry {
+    private static func cachedBodyGeometry(skin: SkinSpec, bodySquash: CGFloat, lieIntensity: CGFloat, bodyTilt: CGFloat, bodyYaw: CGFloat = 0) -> BodyGeometryEntry {
         guard !skin.id.isEmpty else {
-            return buildBodyGeometry(skin: skin, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt)
+            return buildBodyGeometry(skin: skin, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt, bodyYaw: bodyYaw)
         }
         let key = BodyGeometryKey(
             skinId: skin.id,
@@ -3331,11 +3354,12 @@ enum CatRenderer {
             markCount: skin.marks.count,
             bodySquash: bodySquash,
             lieIntensity: lieIntensity,
-            bodyTilt: bodyTilt
+            bodyTilt: bodyTilt,
+            bodyYaw: bodyYaw
         )
         if let hit = bodyGeometryCache[key] { return hit }
         if bodyGeometryCache.count >= 24 { bodyGeometryCache.removeAll(keepingCapacity: true) }
-        let entry = buildBodyGeometry(skin: skin, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt)
+        let entry = buildBodyGeometry(skin: skin, bodySquash: bodySquash, lieIntensity: lieIntensity, bodyTilt: bodyTilt, bodyYaw: bodyYaw)
         bodyGeometryCache[key] = entry
         return entry
     }
@@ -3363,8 +3387,8 @@ enum CatRenderer {
         let sy = physics.bodySquash.value * (1.0 - lieS * KuroRig.lieSquash)
         let sx = (1 + (1 - physics.bodySquash.value) * KuroRig.squashWiden) * (1.0 + lieS * KuroRig.lieWiden)
         let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-        return CGPoint(x: seatX + p.x*bw*sx*c - p.y*sy*s,
-                       y: seatY + p.x*bw*sx*s + p.y*sy*c)
+        let off = spineOffset(rx: cylindricalBodyX(p.x, bodyYaw: physics.bodyYaw.value) * bw * sx, ry: p.y * sy, c: c, s: s)
+        return CGPoint(x: seatX + off.x, y: seatY + off.y)
     }
     private static func polyline(_ points: [CGPoint], closed: Bool, map: (CGPoint) -> CGPoint) -> CGMutablePath {
         let path = CGMutablePath()
@@ -4172,15 +4196,11 @@ enum CatRenderer {
         let sy = physics.bodySquash.value * (1.0 - lieS * KuroRig.lieSquash)
         let sx = (1.0 + (1.0 - physics.bodySquash.value) * KuroRig.squashWiden) * (1.0 + lieS * KuroRig.lieWiden)
         func B(_ lx: CGFloat, _ ly: CGFloat) -> CGPoint {
-            let rx = lx * bw * sx
-            let ry = ly * sy
-            return CGPoint(
-                x: seatX + rx * cB - ry * sB,
-                y: seatY + rx * sB + ry * cB
-            )
+            let off = spineOffset(rx: lx * bw * sx, ry: ly * sy, c: cB, s: sB)
+            return CGPoint(x: seatX + off.x, y: seatY + off.y)
         }
 
-        let sharedSleep = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(skin.id) ? lieS : 0
+        let sharedSleep = ["builtin:0", "builtin:1", "builtin:2", "builtin:3", "builtin:4"].contains(skin.id) ? lieS : 0
         func sleepShape(_ awake: CGFloat, _ classic: CGFloat) -> CGFloat {
             awake + (classic - awake) * sharedSleep
         }
@@ -4203,12 +4223,15 @@ enum CatRenderer {
         let rightCheekX: CGFloat = cheekHalfW + cheekShift * 0.4
 
         // ONE single tangent-continuous closed cubic Bezier path — mathematically impossible to form any ledge or protrusion!
+        let bYaw = physics.bodyYaw.value
+        let turnL = max(0.0, -bYaw)
+        let turnR = max(0.0, bYaw)
         let crown  = H(cheekShift * 0.2, crownBaseY + crownDrop)
         let rCheek = H(rightCheekX, cheekY)
-        let rHip   = B(hipHalfW, -14)
-        let rBot   = B(botHalfW, 12)
-        let lBot   = B(-botHalfW, 12)
-        let lHip   = B(-hipHalfW, -14)
+        let rHip   = B(hipHalfW + turnL * 6.0 - turnR * 15.0, -14)
+        let rBot   = B(botHalfW + turnL * 4.0 - turnR * 6.0, 12)
+        let lBot   = B(-botHalfW + turnL * 6.0 - turnR * 4.0, 12)
+        let lHip   = B(-hipHalfW + turnL * 15.0 - turnR * 6.0, -14)
         let lCheek = H(leftCheekX, cheekY)
 
         let cheekCtrlTopY: CGFloat = sleepShape(bd.cheekCtrlTopY, standardBuild.cheekCtrlTopY)
@@ -4217,14 +4240,16 @@ enum CatRenderer {
         let rNeckX = neckCenter + (rightCheekX - neckPinchX - neckCenter) * nw
         let lNeckX = neckCenter + (leftCheekX + neckPinchX - neckCenter) * nw
         let neckWaistW = waistCtrlW * (1.0 + (nw - 1.0) * 0.32)
+        let rWaistCtrl = B(neckWaistW + turnL * 9.0 - turnR * 18.0, waistCtrlY + breath * 0.5)
+        let lWaistCtrl = B(-neckWaistW + turnL * 18.0 - turnR * 9.0, waistCtrlY + breath * 0.5)
         let path = CGMutablePath()
         path.move(to: crown)
         path.addCurve(to: rCheek, control1: H(crownCtrlW + cheekShift * 0.3, crownBaseY + crownDrop), control2: H(rightCheekX + 1.5, cheekCtrlTopY))
-        path.addCurve(to: rHip,   control1: H(rNeckX, neckCtrlY), control2: B(neckWaistW, waistCtrlY + breath * 0.5))
-        path.addCurve(to: rBot,   control1: B(botOuterW, 5), control2: B(botInnerW, 12))
+        path.addCurve(to: rHip,   control1: H(rNeckX, neckCtrlY), control2: rWaistCtrl)
+        path.addCurve(to: rBot,   control1: B(botOuterW + turnL * 5.0 - turnR * 6.0, 5), control2: B(botInnerW + turnL * 4.0, 12))
         path.addLine(to: lBot)
-        path.addCurve(to: lHip,   control1: B(-botInnerW, 12), control2: B(-botOuterW, 5))
-        path.addCurve(to: lCheek, control1: B(-neckWaistW, waistCtrlY + breath * 0.5), control2: H(lNeckX, neckCtrlY))
+        path.addCurve(to: lHip,   control1: B(-botInnerW + turnL * 5.0, 12), control2: B(-botOuterW + turnL * 9.0 - turnR * 5.0, 5))
+        path.addCurve(to: lCheek, control1: lWaistCtrl, control2: H(lNeckX, neckCtrlY))
         path.addCurve(to: crown,  control1: H(leftCheekX - 1.5, cheekCtrlTopY), control2: H(-crownCtrlW + cheekShift * 0.3, crownBaseY + crownDrop))
         path.closeSubpath()
 
@@ -4247,7 +4272,7 @@ enum CatRenderer {
             ctx.addPath(path)
             ctx.strokePath()
             ctx.translateBy(x: seatX, y: seatY)
-            ctx.rotate(by: bTilt)
+            ctx.rotate(by: bTilt * 0.25)
             ctx.scaleBy(x: sx, y: sy)
             ctx.strokeEllipse(in: CGRect(x: leftHindX, y: leftHindY, width: hindW, height: leftHindH))
             if rightTucked {
@@ -4406,7 +4431,7 @@ enum CatRenderer {
             if let headGeo {
                 let needsBodyGeo = skin.regions.contains { $0.space == .body } || skin.marks.contains { $0.space == .body }
                 var usedBakedBodyArt = false
-                if isCustomSkin, needsBodyGeo, let jawBodyPath = headGeo.jawBodyPath,
+                if isCustomSkin, abs(bYaw) < 0.005, needsBodyGeo, let jawBodyPath = headGeo.jawBodyPath,
                    let bakedBody = cachedBodyBakedArt(skin: skin, rasterScale: currentRasterScale(in: ctx).width, srgb: srgb) {
                     ctx.saveGState()
                     ctx.translateBy(x: headCenter.x, y: headCenter.y)
@@ -4419,7 +4444,7 @@ enum CatRenderer {
                     usedBakedBodyArt = true
                 }
                 let bodyGeo: BodyGeometryEntry? = (needsBodyGeo && !usedBakedBodyArt)
-                    ? cachedBodyGeometry(skin: skin, bodySquash: physics.bodySquash.value, lieIntensity: physics.lieIntensity.value, bodyTilt: bTilt)
+                    ? cachedBodyGeometry(skin: skin, bodySquash: physics.bodySquash.value, lieIntensity: physics.lieIntensity.value, bodyTilt: bTilt, bodyYaw: bYaw)
                     : nil
 
                 // Curve regions: body regions below jawline first, then skull/head regions above jawline.
@@ -4465,7 +4490,7 @@ enum CatRenderer {
 
                 let isDome = skin.headSurface == .dome
                 let headTx = HeadTransform(yaw: yaw, pitch: pitch, tilt: hTilt, headScale: skin.shape.headScale, isDome: isDome)
-                let bodyTx = BodyTransform(bodyWidth: skin.shape.bodyWidth, bodySquash: physics.bodySquash.value, lieIntensity: lie, bodyTilt: bTilt)
+                let bodyTx = BodyTransform(bodyWidth: skin.shape.bodyWidth, bodySquash: physics.bodySquash.value, lieIntensity: lie, bodyTilt: bTilt, bodyYaw: bYaw)
 
                 var usedBakedHeadMarks = false
                 if skin.marks.count >= 16 {
@@ -4596,7 +4621,7 @@ enum CatRenderer {
         // Tucked hind paws peeking softly along bottom edge
         ctx.saveGState()
         ctx.translateBy(x: seatX, y: seatY)
-        ctx.rotate(by: bTilt)
+        ctx.rotate(by: bTilt * 0.25)
         ctx.scaleBy(x: sx, y: sy)
         ctx.setFillColor(sc(pal.hindPaw ?? pal.paws, skin).cgColor)
 
@@ -5700,15 +5725,18 @@ enum CatRenderer {
             let sy = physics.bodySquash.value * (1.0 - lieS * KuroRig.lieSquash)
             let sx = (1.0 + (1.0 - physics.bodySquash.value) * KuroRig.squashWiden) * (1.0 + lieS * KuroRig.lieWiden)
             let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-            return CGPoint(x: seatX + x*sx*c + shoulderDepth*sy*s,
-                           y: max(seatY + x*sx*s - shoulderDepth*sy*c, faceBottom - max(0, -armRY) * 0.6))
+            let off = spineOffset(rx: x * sx, ry: -shoulderDepth * sy, c: c, s: s)
+            return CGPoint(x: seatX + off.x,
+                           y: max(seatY + off.y, faceBottom - max(0, -armRY) * 0.6))
         }
-        let leftShoulder = shoulder(-shX)
-        let rightShoulder = shoulder(shX)
+        let turnL = max(0.0, -physics.bodyYaw.value)
+        let leftShoulder = shoulder(-shX - turnL * 5.0)
+        let rightShoulder = shoulder(shX - turnL * 11.0)
         // Align idle sitting forearm root with typing shoulder(±shX) when awake; keep inward/downward tuck during sleep.
         let leftIdleTop = CGPoint(x: leftShoulder.x + lieS * 5.0, y: leftShoulder.y + lieS * 16.0)
         let rightIdleTop = CGPoint(x: rightShoulder.x - lieS * 5.0, y: rightShoulder.y + lieS * 16.0)
         let idleBotX: CGFloat = bd.idleBotX * bw * armSp - lieS * 4.5
+        let rightIdleBotX: CGFloat = idleBotX - turnL * 4.0
         let idleBotY: CGFloat = max(max(leftIdleTop.y, rightIdleTop.y) + 14.0, (seatY + 12.0 + (armLen - 1.0) * 16.0) + lieS * 12.0)
         let idleAlpha: CGFloat = 1.0 - smoothstep(0.48, 0.78, lieS)
         let elbowFlare = (armLen - 1.0) * 18.0
@@ -5766,13 +5794,16 @@ enum CatRenderer {
                 ctx.restoreGState()
             }
         } else {
+            let armStart = physics.leftPawOnMouse
+                ? CGPoint(x: leftShoulder.x - 3.0, y: leftShoulder.y + 4.0)
+                : leftShoulder
             let mid = CGPoint(
-                x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) - elbowFlare,
-                y: (leftShoulder.y + lPos.y) * 0.5 - 6 + elbowFlare * 0.4
+                x: (armStart.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 6 : 6) - elbowFlare,
+                y: (armStart.y + lPos.y) * 0.5 - (physics.leftPawOnMouse ? 7 : 6) + elbowFlare * 0.4
             )
             drawLimb(
                 in: ctx,
-                start: leftShoulder,
+                start: armStart,
                 control: mid,
                 end: lPos,
                 startWidth: bd.limbStartW,
@@ -5790,7 +5821,7 @@ enum CatRenderer {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
-                drawIdleFrontLeg(in: ctx, top: rightIdleTop, bottom: CGPoint(x: seatX + idleBotX, y: idleBotY), isLeft: false, skin: skin, outlineOnly: outlineOnly)
+                drawIdleFrontLeg(in: ctx, top: rightIdleTop, bottom: CGPoint(x: seatX + rightIdleBotX, y: idleBotY), isLeft: false, skin: skin, outlineOnly: outlineOnly)
                 ctx.restoreGState()
             }
         } else {

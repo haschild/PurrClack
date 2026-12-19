@@ -1519,6 +1519,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             CatSettings.shared.eyeTheme = .referenceHazel
         case .orangeWhite:
             CatSettings.shared.eyeTheme = .warmAmber
+        case .calico:
+            CatSettings.shared.eyeTheme = .warmAmber
         }
         purgeSkinCachesIfNeeded()
         wakeToActive(immediateRedraw: true)

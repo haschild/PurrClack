@@ -37,6 +37,7 @@ extension CatCoatTheme {
         case .siamese: return L(rawValue, "Siamese Cat", "Сиамский кот")
         case .shorthair: return L(rawValue, "Silver Tabby Shorthair", "Серебристый табби с белым")
         case .orangeWhite: return L(rawValue, "Orange & White Cat", "Рыже-белый кот")
+        case .calico: return L(rawValue, "Calico Cat", "Трёхцветная кошка")
         }
     }
 }
@@ -80,6 +81,7 @@ enum CatCoatTheme: String, CaseIterable {
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
     case orangeWhite = "橘白猫"
+    case calico = "三花猫"
 }
 
 enum EyeColorTheme: String, CaseIterable {
@@ -663,7 +665,7 @@ final class CatPhysics {
     static let leftPawRest = CGPoint(x: 164, y: 235)
     static let rightPawRest = CGPoint(x: 204, y: 235)
     static let hindFootRest = CGPoint(x: 214, y: 234)
-    static let mouseBaseCenter = CGPoint(x: 78, y: 258)
+    static let mouseBaseCenter = CGPoint(x: 90, y: 256)
 
     // Springs
     var leftPaw = Spring2D(leftPawRest)
@@ -784,6 +786,7 @@ final class CatPhysics {
 
     var bodyShiftX = Spring1D(0)
     var bodyTilt = Spring1D(0)       // radians
+    var bodyYaw = Spring1D(0)        // -1 (3/4 turn left) ... +1 (3/4 turn right)
     var bodySquash = Spring1D(1.0)
     var headTilt = Spring1D(0)       // radians (roll)
     var headYaw = Spring1D(0)        // -1 (turn left) ... +1 (turn right)
@@ -1645,8 +1648,8 @@ final class CatPhysics {
         let velDownY = -curMouseVel.dy
         let rotVelDx = hasRot ? (curMouseVel.dx * cos(-rotRad) - velDownY * sin(-rotRad)) : curMouseVel.dx
         let rotVelDy = hasRot ? (curMouseVel.dx * sin(-rotRad) + velDownY * cos(-rotRad)) : velDownY
-        let targetMouseDx = max(-5.5, min(5.5, rotVelDx * 0.0045 * flipSign))
-        let targetMouseDy = max(-4.5, min(4.5, rotVelDy * 0.0045))
+        let targetMouseDx = max(-4.0, min(2.0, rotVelDx * 0.0045 * flipSign))
+        let targetMouseDy = max(-4.0, min(4.0, rotVelDy * 0.0045))
         mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
         mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
         mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
@@ -1886,28 +1889,33 @@ final class CatPhysics {
         hindFoot.step(dt: dt, stiffness: 320, damping: 22)
         hindFootActive.step(dt: dt, stiffness: 260, damping: 22)
 
-        // 4. Expressive body lean, squash, head & ears
+        // 4. Expressive body lean, 3/4 bodyYaw turn, squash, head & ears (zero horizontal drift when mousing!)
+        let mouseReach = max(-1.0, min(1.0, -mouseOffset.point.x / 3.5))
         var targetShiftX: CGFloat = 0
         var targetBodyTilt: CGFloat = 0
+        var targetBodyYaw: CGFloat = 0
         if leftPawOnMouse && !rightPawTyping {
-            targetShiftX = -10
-            targetBodyTilt = -0.075
+            targetShiftX = 0
+            targetBodyTilt = -0.28 - mouseReach * 0.06
+            targetBodyYaw = -0.74 - mouseReach * 0.16
         } else if leftPawOnMouse && rightPawTyping {
-            targetShiftX = -3
-            targetBodyTilt = (rightPaw.point.x - 196) * 0.0008
+            targetShiftX = 0
+            targetBodyTilt = -0.16 - mouseReach * 0.04 + (rightPaw.point.x - 196) * 0.0008
+            targetBodyYaw = -0.42 - mouseReach * 0.10
         } else if leftPawTyping || rightPawTyping {
             let avgX = ((leftPawTyping ? leftPaw.point.x : 184) + (rightPawTyping ? rightPaw.point.x : 184)) * 0.5
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
-        bodyShiftX.target = max(-16, min(16, targetShiftX))
-        bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
+        bodyShiftX.target = max(-18, min(16, targetShiftX))
+        bodyTilt.target = max(-0.38, min(0.16, targetBodyTilt)) + scruffSwing.value * scruff
+        bodyYaw.target = max(-0.95, min(0.95, targetBodyYaw))
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
 
-        let classicSleepBlend: CGFloat = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(CatSettings.shared.activeSkin.id)
+        let classicSleepBlend: CGFloat = ["builtin:0", "builtin:1", "builtin:2", "builtin:3", "builtin:4"].contains(CatSettings.shared.activeSkin.id)
             ? lie * lie * (3.0 - 2.0 * lie) : 0
-        headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 * (1.0 - classicSleepBlend) + hunt * 10.5))
+        headOffsetY.target = ((leftPawTyping || rightPawTyping || leftPawOnMouse) ? 3.5 : (sleepiness * 5.0 * (1.0 - classicSleepBlend) + hunt * 10.5))
             - scruff * 10.0
         earFold.target = max(max(petHeadIntensity * 0.7, petBodyIntensity * 0.45), pluginEarFold) + sleepiness * 0.25 * (1.0 - classicSleepBlend) - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35
@@ -1933,6 +1941,7 @@ final class CatPhysics {
 
         bodyShiftX.step(dt: dt, stiffness: 140, damping: 18)
         bodyTilt.step(dt: dt, stiffness: 140, damping: 18)
+        bodyYaw.step(dt: dt, stiffness: 140, damping: 18)
         bodySquash.step(dt: dt, stiffness: 280, damping: 18)
         headOffsetY.step(dt: dt, stiffness: 180, damping: 19)
         earFold.step(dt: dt, stiffness: 120, damping: 16)
@@ -2013,7 +2022,8 @@ final class CatPhysics {
             headYaw.target = 0
             headPitch.target = 0.45 * sleepiness * (1.0 - classicSleepBlend)
         } else {
-            headYaw.target = max(-1.0, min(1.0, lookTargetX))
+            let mouseYawBias: CGFloat = leftPawOnMouse ? (-0.16 - mouseReach * 0.14) : 0.0
+            headYaw.target = max(-1.0, min(1.0, lookTargetX + mouseYawBias))
             headPitch.target = max(-1.0, min(1.0, lookTargetY + musicNod))
         }
         let headStiff: CGFloat = 88 + hunt * 75
@@ -2023,7 +2033,7 @@ final class CatPhysics {
 
         // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt!)
         if now - lastPetTime > 0.28 {
-            headTilt.target = (bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway) * (1.0 - classicSleepBlend)
+            headTilt.target = (bodyTilt.target * 0.50 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway) * (1.0 - classicSleepBlend)
         }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
@@ -2501,8 +2511,30 @@ struct SkinSpec {
         o.palette.whiskers = .hex(0x8D8170, 0.68); o.palette.crease = .hex(0x8B8171, 0.60)
         o.headSurface = .dome; o.shape.pawStagger = 0
         o.marks = CoatPatterns.orangeWhite.map(SkinSpec.skinMark) + tailRings(0xA57543)
-        k.idleLegsTinted = false; s.idleLegsTinted = false; h.idleLegsTinted = false; o.idleLegsTinted = false
-        return [.classicBlack: k, .siamese: s, .shorthair: h, .orangeWhite: o]
+
+        var c = SkinSpec(id: "builtin:4", name: "三花猫", builtIn: true)
+        let calicoCream = SkinColor.hex(0xF9F3E3)
+        let calicoOrange = SkinColor.hex(0xEB8F46)
+        let calicoBlack = SkinColor.hex(0x2C2B30)
+        c.palette.body = calicoCream; c.palette.legs = calicoCream; c.palette.belly = calicoCream; c.palette.paws = calicoCream
+        c.palette.earOuter = calicoOrange; c.palette.tail = calicoOrange; c.palette.tailTip = calicoBlack
+        c.palette.nose = .hex(0x9C7A6B)
+        c.palette.outline = .hex(0x8C7E72, 0.50)
+        c.palette.whiskers = .hex(0x5A4F48, 0.80); c.palette.crease = .hex(0x8C7E72, 0.60)
+        c.headSurface = .dome; c.shape.pawStagger = 0
+        let calicoRightEar = SkinMark(space: .rightEar, stroke: false, width: 0, color: calicoBlack, points: [
+            CGPoint(x: -80, y: 30), CGPoint(x: 80, y: 30), CGPoint(x: 80, y: -130), CGPoint(x: -80, y: -130)
+        ])
+        let calicoTailBlack = SkinMark(space: .tail, stroke: false, width: 0, color: calicoBlack, points: [
+            CGPoint(x: 46, y: -14), CGPoint(x: 56, y: -14), CGPoint(x: 66, y: -14), CGPoint(x: 76, y: -14),
+            CGPoint(x: 86, y: -14), CGPoint(x: 96, y: -14), CGPoint(x: 108, y: -14),
+            CGPoint(x: 108, y: 14), CGPoint(x: 96, y: 14), CGPoint(x: 86, y: 14), CGPoint(x: 76, y: 14),
+            CGPoint(x: 66, y: 14), CGPoint(x: 56, y: 14), CGPoint(x: 46, y: 14)
+        ])
+        c.marks = CoatPatterns.calico.map(SkinSpec.skinMark) + [calicoRightEar, calicoTailBlack]
+
+        k.idleLegsTinted = false; s.idleLegsTinted = false; h.idleLegsTinted = false; o.idleLegsTinted = false; c.idleLegsTinted = false
+        return [.classicBlack: k, .siamese: s, .shorthair: h, .orangeWhite: o, .calico: c]
     }()
 
     private static func skinMark(_ m: CoatMark) -> SkinMark {

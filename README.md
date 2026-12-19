@@ -36,7 +36,7 @@ PurrClack 基于优秀的 MIT 开源项目 [**chanke17/KuroCat**](https://github
 ```bash
 git clone https://github.com/haschild/PurrClack.git
 cd PurrClack
-KUROCAT_ARM64_ONLY=1 bash build.sh && open KuroCat.app
+KUROCAT_ARM64_ONLY=1 bash build.sh && open PurrClack.app
 ```
 
 > 如需构建 Universal（arm64 + x86_64）通用安装包，去掉环境变量直接运行 `bash build.sh` 即可（若本机已安装 `cmake`，会自动编入 MediaRemoteAdapter 音乐联动模块；未安装则自动降级跳过，不影响主体功能）。
@@ -44,7 +44,7 @@ KUROCAT_ARM64_ONLY=1 bash build.sh && open KuroCat.app
 ### 2. 首次启动授权（Input Monitoring）
 
 1. 启动后如果猫咪底部出现 **「点击开启全局/游戏键盘监听 🔑」** 提示，点击该提示或前往 **系统设置 → 隐私与安全性 → 输入监控（Input Monitoring）**；
-2. 勾选启用 `KuroCat`（即 PurrClack 原生应用包）；
+2. 勾选启用 `PurrClack`；
 3. 重启应用即可体验全局键盘敲击、鼠标移动与 3/4 侧身跟随效果。
 
 ### 3. 切换三花猫皮肤

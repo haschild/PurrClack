@@ -5730,7 +5730,7 @@ enum CatRenderer {
                            y: max(seatY + off.y, faceBottom - max(0, -armRY) * 0.6))
         }
         let turnL = max(0.0, -physics.bodyYaw.value)
-        let leftShoulder = shoulder(-shX - turnL * 5.0)
+        let leftShoulder = shoulder(-shX + turnL * 6.0)
         let rightShoulder = shoulder(shX - turnL * 11.0)
         // Align idle sitting forearm root with typing shoulder(±shX) when awake; keep inward/downward tuck during sleep.
         let leftIdleTop = CGPoint(x: leftShoulder.x + lieS * 5.0, y: leftShoulder.y + lieS * 16.0)
@@ -5795,11 +5795,11 @@ enum CatRenderer {
             }
         } else {
             let armStart = physics.leftPawOnMouse
-                ? CGPoint(x: leftShoulder.x - 3.0, y: leftShoulder.y + 4.0)
+                ? CGPoint(x: leftShoulder.x + 2.0, y: leftShoulder.y + 4.0)
                 : leftShoulder
             let mid = CGPoint(
-                x: (armStart.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 6 : 6) - elbowFlare,
-                y: (armStart.y + lPos.y) * 0.5 - (physics.leftPawOnMouse ? 7 : 6) + elbowFlare * 0.4
+                x: (armStart.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) - elbowFlare,
+                y: (armStart.y + lPos.y) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) + elbowFlare * 0.4
             )
             drawLimb(
                 in: ctx,
@@ -6164,10 +6164,11 @@ enum CatRenderer {
                 let colors = [
                     sc(pal.body, 0.0, skin).cgColor,
                     sc(pal.body, skin).cgColor,
+                    sc(pal.body, skin).cgColor,
                     sc(mid, skin).cgColor,
                     sc(point, skin).cgColor
                 ] as CFArray
-                if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.16, 0.48, 0.78]) {
+                if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.06, 0.24, 0.56, 0.82]) {
                     ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
                 }
                 ctx.restoreGState()

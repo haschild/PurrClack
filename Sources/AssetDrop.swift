@@ -314,14 +314,14 @@ enum KuroDropRouter {
                 return DropFeedback(
                     severity: .info,
                     shouldShowModal: false,
-                    title: L("KuroCat 配饰", "KuroCat Accessories", "Аксессуары KuroCat"),
+                    title: L("PurrClack 配饰", "PurrClack Accessories", "Аксессуары PurrClack"),
                     message: reservedAccessoryMessage
                 )
             case .unsupported:
                 return DropFeedback(
                     severity: .info,
                     shouldShowModal: false,
-                    title: "KuroCat",
+                    title: "PurrClack",
                     message: L(
                         "不支持此文件格式，请拖入 .kurocat / .kurokb / .kuroplugin 文件",
                         "Unsupported file format. Drop a .kurocat, .kurokb, or .kuroplugin file.",
@@ -356,7 +356,7 @@ enum KuroDropRouter {
                     return DropFeedback(
                         severity: .info,
                         shouldShowModal: false,
-                        title: L("KuroCat 插件", "KuroCat Plugins", "Плагины KuroCat"),
+                        title: L("PurrClack 插件", "PurrClack Plugins", "Плагины PurrClack"),
                         message: msg
                     )
                 case .keyboard:
@@ -366,7 +366,7 @@ enum KuroDropRouter {
                     return DropFeedback(
                         severity: .info,
                         shouldShowModal: false,
-                        title: L("KuroCat 键盘皮肤", "KuroCat Keyboard Skin", "Скин клавиатуры KuroCat"),
+                        title: L("PurrClack 键盘皮肤", "PurrClack Keyboard Skin", "Скин клавиатуры PurrClack"),
                         message: msg
                     )
                 default:
@@ -376,7 +376,7 @@ enum KuroDropRouter {
                     return DropFeedback(
                         severity: .info,
                         shouldShowModal: false,
-                        title: L("KuroCat 换装间", "KuroCat Dressing Room", "Гардероб KuroCat"),
+                        title: L("PurrClack 换装间", "PurrClack Dressing Room", "Гардероб PurrClack"),
                         message: msg
                     )
                 }
@@ -424,7 +424,7 @@ enum KuroDropRouter {
             return DropFeedback(
                 severity: (s.failedCount > 0 || s.truncatedCount > 0) ? .warning : .info,
                 shouldShowModal: false,
-                title: L("KuroCat 批量导入", "KuroCat Batch Import", "Пакетный импорт KuroCat"),
+                title: L("PurrClack 批量导入", "PurrClack Batch Import", "Пакетный импорт PurrClack"),
                 message: msg
             )
         }
@@ -456,7 +456,7 @@ enum KuroDropRouter {
             return DropFeedback(
                 severity: .info,
                 shouldShowModal: false,
-                title: L("KuroCat 配饰", "KuroCat Accessories", "Аксессуары KuroCat"),
+                title: L("PurrClack 配饰", "PurrClack Accessories", "Аксессуары PurrClack"),
                 message: reservedAccessoryMessage
             )
         }
@@ -464,11 +464,11 @@ enum KuroDropRouter {
         return DropFeedback(
             severity: .info,
             shouldShowModal: false,
-            title: "KuroCat",
+            title: "PurrClack",
             message: L(
-                "未识别到可导入的 KuroCat 资源（支持 .kurocat / .kurokb / .kuroplugin）",
-                "No supported KuroCat assets found (.kurocat, .kurokb, .kuroplugin).",
-                "Поддерживаемые файлы KuroCat не найдены (.kurocat, .kurokb, .kuroplugin)."
+                "未识别到可导入的 PurrClack 资源（支持 .kurocat / .kurokb / .kuroplugin）",
+                "No supported PurrClack assets found (.kurocat, .kurokb, .kuroplugin).",
+                "Поддерживаемые файлы PurrClack не найдены (.kurocat, .kurokb, .kuroplugin)."
             )
         )
     }

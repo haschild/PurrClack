@@ -2629,9 +2629,9 @@ struct SkinSpec {
             return String(String.UnicodeScalarView(t.prefix(maxChars)))
         }
 
-        guard let ver = root["formatVersion"] else { throw fail(L("缺少 formatVersion，这不是 KuroCat 皮肤文件", "formatVersion is missing; this is not a KuroCat skin file", "Нет formatVersion — это не файл скина KuroCat")) }
+        guard let ver = root["formatVersion"] else { throw fail(L("缺少 formatVersion，这不是 PurrClack 皮肤文件", "formatVersion is missing; this is not a PurrClack skin file", "Нет formatVersion — это не файл скина PurrClack")) }
         guard let vn = numberValue(ver), vn == vn.rounded() else { throw fail(L("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом")) }
-        if vn > Double(formatVersion) { throw fail(L("这个皮肤使用了更新的格式（formatVersion \(Int(vn))），请先升级 KuroCat", "This skin uses a newer format (formatVersion \(Int(vn))). Please update KuroCat first", "Скин использует более новый формат (formatVersion \(Int(vn))). Сначала обновите KuroCat")) }
+        if vn > Double(formatVersion) { throw fail(L("这个皮肤使用了更新的格式（formatVersion \(Int(vn))），请先升级 PurrClack", "This skin uses a newer format (formatVersion \(Int(vn))). Please update PurrClack first", "Скин использует более новый формат (formatVersion \(Int(vn))). Сначала обновите PurrClack")) }
         if vn < 1 { throw fail(L("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion")) }
         if let minApp = root["minAppVersion"] {
             guard let v = minApp as? String, v.count <= 16,
@@ -2639,7 +2639,7 @@ struct SkinSpec {
             else { throw fail(L("minAppVersion 必须是形如 \"1.5.3\" 的版本号", "minAppVersion must be a version number like \"1.5.3\"", "minAppVersion должно быть номером версии вида \"1.5.3\"")) }
             // Unset in tests and other bundles without a version: skip the check there.
             if let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, compareVersions(v, app) > 0 {
-                throw fail(L("这个皮肤需要 KuroCat \(v) 或更新版本（当前 \(app)），请先升级 KuroCat", "This skin needs KuroCat \(v) or newer (you have \(app)). Please update KuroCat first", "Для этого скина нужен KuroCat \(v) или новее (у вас \(app)). Сначала обновите KuroCat"))
+                throw fail(L("这个皮肤需要 PurrClack \(v) 或更新版本（当前 \(app)），请先升级 PurrClack", "This skin needs PurrClack \(v) or newer (you have \(app)). Please update PurrClack first", "Для этого скина нужен PurrClack \(v) или новее (у вас \(app)). Сначала обновите PurrClack"))
             }
         }
 
@@ -3201,7 +3201,7 @@ struct KeyboardSkinSpec: Equatable {
 
         if let ver = root["formatVersion"], !isNull(ver) {
             guard let vn = (ver as? NSNumber)?.doubleValue, vn == vn.rounded() else { throw fail(L("formatVersion 必须是整数", "formatVersion must be an integer", "formatVersion должно быть целым числом")) }
-            if vn > Double(formatVersion) { throw fail(L("这个键盘皮肤使用了更新的格式，请先升级 KuroCat", "This keyboard skin uses a newer format. Please update KuroCat first", "Скин клавиатуры использует более новый формат. Сначала обновите KuroCat")) }
+            if vn > Double(formatVersion) { throw fail(L("这个键盘皮肤使用了更新的格式，请先升级 PurrClack", "This keyboard skin uses a newer format. Please update PurrClack first", "Скин клавиатуры использует более новый формат. Сначала обновите PurrClack")) }
             if vn < 1 { throw fail(L("formatVersion 无效", "formatVersion is invalid", "Недопустимое значение formatVersion")) }
         }
         guard let nameRaw = root["name"] as? String else { throw fail(L("缺少键盘皮肤名称 name", "The keyboard skin name (name) is missing", "Не указано название скина клавиатуры (name)")) }

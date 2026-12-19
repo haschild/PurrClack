@@ -26,5 +26,20 @@ All notable changes in **PurrClack** (forked from [chanke17/KuroCat](https://git
   - Added `bodyYaw` spring physics coupled to `mouseReach`.
   - Narrowed left waist contour and expanded right back silhouette during turn, with `cylindricalBodyX` projecting coat patches around the torso cylinder for realistic depth and arm occlusion.
 
+### Changed
+- **Full `PurrClack` Brand Consistency**:
+  - Updated app bundle name (`PurrClack.app`), bundle ID (`com.haschild.purrclack`), `Resources/Info.plist`, localized `InfoPlist.strings`, menu bar/alerts/settings copy, `README.md`, and LaunchAgent label.
+- **Custom Reward QR & About/Support Tab**:
+  - Replaced upstream WeChat reward QR (`Sources/RewardQrPng.swift` removed) with `Neo 的赞赏码` (`Resources/neo_reward_qr.png`).
+  - Updated the Settings tab to `关于与支持` with a `haschild/PurrClack` Star button and MIT attribution.
+- **Auto-Updater Repointed**:
+  - Switched update checks from upstream `chanke17/KuroCat` / `kurocat.cc` to `haschild/PurrClack` Releases (`PurrClack-macOS-arm64.zip`).
+- **Stable Local Code Signing**:
+  - Updated `scripts/create-macos-signing-cert.sh` and `build.sh` to use `PurrClack Code Signing` for persistent macOS Input Monitoring permissions across rebuilds.
+
+### Fixed
+- **Shoulder-Seam Blend (`Sources/CatRenderer.swift`)**:
+  - Fixed Calico/Siamese shoulder-seam blending artifacts.
+
 ### Upstream Attribution
 - Based on [chanke17/KuroCat](https://github.com/chanke17/KuroCat) commit `d108b12` (`v1.9.1`), licensed under the MIT License.

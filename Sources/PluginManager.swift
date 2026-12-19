@@ -350,7 +350,7 @@ final class PluginManagerWindowController: NSWindowController {
 
         let header = NSTextField(labelWithString: L(
             "导入从插件市场下载的 .kuroplugin 文件，或直接拖到小猫身上。",
-            "Import .kuroplugin files from the Plugin Market, or drag them onto KuroCat.",
+            "Import .kuroplugin files from the Plugin Market, or drag them onto PurrClack.",
             "Импортируйте файлы .kuroplugin из магазина плагинов или перетащите их на кота."
         ))
         header.font = .systemFont(ofSize: 12)

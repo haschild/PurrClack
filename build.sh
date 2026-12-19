@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="KuroCat"
+APP_NAME="PurrClack"
 APP_BUNDLE="$ROOT/${APP_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
@@ -18,6 +18,9 @@ for lproj in "$ROOT"/Resources/*.lproj; do
 done
 
 cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
+if [ -f "$ROOT/Resources/neo_reward_qr.png" ]; then
+    cp "$ROOT/Resources/neo_reward_qr.png" "$RES_DIR/neo_reward_qr.png"
+fi
 
 SWIFT_SOURCES=(
     "$ROOT/Sources/KeyMap.swift"
@@ -31,7 +34,6 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/KeySound.swift"
     "$ROOT/Sources/CoatPatterns.swift"
-    "$ROOT/Sources/RewardQrPng.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/NowPlayingMonitor.swift"
     "$ROOT/Sources/AppDelegate.swift"
@@ -100,16 +102,16 @@ fi
 # Switching identities can require granting Input Monitoring again. Order of preference:
 #   1. $KUROCAT_SIGN_IDENTITY (CI imports the shared certificate and sets this)
 #   2. Developer ID Application / Apple Development certificate in the keychain
-#   3. Self-signed "KuroCat Code Signing" certificate (create once: scripts/create-macos-signing-cert.sh)
+#   3. Self-signed "PurrClack Code Signing" certificate (create once: scripts/create-macos-signing-cert.sh)
 #   4. Ad-hoc (last resort — permission will be lost on every update)
 SIGN_IDENTITY="${KUROCAT_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
 fi
 if [ -z "$SIGN_IDENTITY" ]; then
-    # Prefer the long-lived shared "KuroCat Code Signing" cert (matches CI so permissions survive updates)
-    if security find-identity -p codesigning 2>/dev/null | grep -q '"KuroCat Code Signing"'; then
-        SIGN_IDENTITY="KuroCat Code Signing"
+    # Prefer the long-lived shared "PurrClack Code Signing" cert (matches CI so permissions survive updates)
+    if security find-identity -p codesigning 2>/dev/null | grep -q '"PurrClack Code Signing"'; then
+        SIGN_IDENTITY="PurrClack Code Signing"
     fi
 fi
 if [ -z "$SIGN_IDENTITY" ]; then
@@ -117,15 +119,15 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 # Sign nested code first with its own identifier, then the app itself. (`--deep` with
-# `--identifier` would stamp com.chanke.kurocat onto the nested framework too.)
+# `--identifier` would stamp com.haschild.purrclack onto the nested framework too.)
 sign_bundle() {
     local identity="$1"
     if [ "$HAS_MRA" = "1" ]; then
         codesign --force --sign "$identity" "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
-        codesign --force --sign "$identity" --identifier "com.chanke.kurocat.mediaremote-testclient" \
+        codesign --force --sign "$identity" --identifier "com.haschild.purrclack.mediaremote-testclient" \
             "$MACOS_DIR/MediaRemoteAdapterTestClient"
     fi
-    codesign --force --sign "$identity" --identifier "com.chanke.kurocat" "$APP_BUNDLE"
+    codesign --force --sign "$identity" --identifier "com.haschild.purrclack" "$APP_BUNDLE"
 }
 
 if [ -n "$SIGN_IDENTITY" ]; then
@@ -141,7 +143,7 @@ else
     fi
     sign_bundle -
 fi
-echo "==> Designated requirement (what macOS uses to recognise KuroCat across updates):"
+echo "==> Designated requirement (what macOS uses to recognise PurrClack across updates):"
 codesign -d -r- "$APP_BUNDLE" 2>&1 | grep -i designated || true
 
 echo "==> Built successfully: $APP_BUNDLE"

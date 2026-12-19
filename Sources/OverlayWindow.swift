@@ -1006,7 +1006,7 @@ final class OverlayWindow: NSPanel {
     func applyOBSMode() {
         let mode = CatSettings.shared.obsCaptureMode
         let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
-        title = "KuroCat"
+        title = "PurrClack"
         sharingType = .readOnly
         if mode == 2 {
             isOpaque = true
@@ -1867,7 +1867,7 @@ final class SkinBatchSheetController: NSObject, NSSearchFieldDelegate {
     }
 }
 
-/// Consolidated KuroCat Preferences window (3 tabs: Appearance & Sound | Interaction & System | Support Author, progressive disclosure for detail toggles, in-place batch skin sheet).
+/// Consolidated PurrClack Preferences window (3 tabs: Appearance & Sound | Interaction & System | About & Open Source, progressive disclosure for detail toggles, in-place batch skin sheet).
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var onSettingsChanged: (() -> Void)?
     var onScaleChanged: ((CGFloat) -> Void)?
@@ -2072,7 +2072,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard let win = window else { return }
         clearControlRefs()
         let s = CatSettings.shared
-        win.title = tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat")
+        win.title = tr("PurrClack 设置", "PurrClack Settings", "Настройки PurrClack")
         win.backgroundColor = KuroUITheme.windowBg
 
         let winW: CGFloat = 520
@@ -2091,7 +2091,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let ver = AppDelegate.currentVersion
 
         // MARK: Minimal Typographic Header
-        let titleLbl = NSTextField(labelWithString: tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"))
+        let titleLbl = NSTextField(labelWithString: tr("PurrClack 设置", "PurrClack Settings", "Настройки PurrClack"))
         titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLbl.textColor = KuroUITheme.ink
         titleLbl.frame = NSRect(x: padX, y: 10, width: 260, height: 22)
@@ -2122,7 +2122,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         tabBar.titles = [
             tr("外观与声音", "Appearance & Sound", "Вид и звук"),
             tr("互动与系统", "Interaction & System", "Поведение и система"),
-            tr("赞赏作者", "Support Author", "Поддержать")
+            tr("关于与支持", "About", "О программе")
         ]
         tabBar.selectedIndex = activeTab
         tabBar.onSelect = { [weak self] idx in
@@ -2623,58 +2623,98 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             }
 
         } else {
-            // MARK: Tab 2 — Support Author (Warm, restrained native card with embedded WeChat Reward QR)
+            // MARK: Tab 2 — About & Support (PurrClack MIT fork + Neo WeChat reward QR)
             let cardH: CGFloat = 382
             let card = SettingsCardView(frame: NSRect(x: padX, y: cardY, width: cardW, height: cardH))
             root.addSubview(card)
 
-            let heading = NSTextField(labelWithString: tr("感谢喜欢 KuroCat 🐾", "Thank you for loving KuroCat 🐾", "Спасибо за любовь к KuroCat 🐾"))
-            heading.font = .systemFont(ofSize: 16, weight: .semibold)
+            let heading = NSTextField(labelWithString: tr("感谢喜欢 PurrClack 🐾", "Thank you for loving PurrClack 🐾", "Спасибо за любовь к PurrClack 🐾"))
+            heading.font = .systemFont(ofSize: 17, weight: .semibold)
             heading.textColor = KuroUITheme.ink
             heading.alignment = .center
-            heading.frame = NSRect(x: 20, y: 14, width: cardW - 40, height: 22)
+            heading.frame = NSRect(x: 20, y: 18, width: cardW - 40, height: 24)
             card.addSubview(heading)
 
-            let note = NSTextField(wrappingLabelWithString: tr(
-                "KuroCat 完全免费开源、无广告、零隐私收集。如果这只小猫陪伴了你的日常工作、学习与直播，欢迎微信扫码请作者喝杯咖啡，助力持续维护更新 ☕",
-                "KuroCat is free, open-source, ad-free, and zero-telemetry. If this little cat keeps you company during work, study, or streams, scan with WeChat to buy the author a coffee ☕",
-                "KuroCat полностью бесплатен, с открытым исходным кодом и без телеметрии. Если котёнок радует вас во время работы или стримов, поддержите автора через WeChat ☕"
+            // Version & MIT License badge row
+            let verText = "v\(ver)"
+            let licText = "MIT License"
+            let verBadgeW: CGFloat = 62
+            let licBadgeW: CGFloat = 86
+            let badgeGap: CGFloat = 8
+            let badgesTotalW = verBadgeW + badgeGap + licBadgeW
+            let badgeStartX = (cardW - badgesTotalW) * 0.5
+            let aboutVerPill = KuroBadgePillView(
+                frame: NSRect(x: badgeStartX, y: 47, width: verBadgeW, height: 21),
+                text: verText,
+                bg: KuroUITheme.surfaceMuted,
+                fg: KuroUITheme.secondaryInk
+            )
+            card.addSubview(aboutVerPill)
+            let mitPill = KuroBadgePillView(
+                frame: NSRect(x: badgeStartX + verBadgeW + badgeGap, y: 47, width: licBadgeW, height: 21),
+                text: licText,
+                bg: KuroUITheme.surfaceMuted,
+                fg: KuroUITheme.ink
+            )
+            card.addSubview(mitPill)
+
+            // Clean one-line MIT attribution
+            let attrib = NSTextField(labelWithString: tr(
+                "基于 chanke17/KuroCat (MIT) 二次开发",
+                "Forked from chanke17/KuroCat (MIT)",
+                "Форк chanke17/KuroCat (MIT)"
             ))
-            note.font = .systemFont(ofSize: 11.5)
-            note.textColor = KuroUITheme.secondaryInk
-            note.alignment = .center
-            note.frame = NSRect(x: 28, y: 39, width: cardW - 56, height: 42)
-            card.addSubview(note)
+            attrib.font = .systemFont(ofSize: 11.5, weight: .regular)
+            attrib.textColor = KuroUITheme.secondaryInk
+            attrib.alignment = .center
+            attrib.frame = NSRect(x: 20, y: 74, width: cardW - 40, height: 17)
+            card.addSubview(attrib)
 
-            // Crisp pure-white rounded frame so QR stays 100% scannable even in macOS Dark Mode
-            let qrFrameW: CGFloat = 240
-            let qrFrameH: CGFloat = 258
-            let qrFrame = NSView(frame: NSRect(x: (cardW - qrFrameW) * 0.5, y: 86, width: qrFrameW, height: qrFrameH))
-            qrFrame.wantsLayer = true
-            qrFrame.layer?.backgroundColor = NSColor.white.cgColor
-            qrFrame.layer?.cornerRadius = 14
-            qrFrame.layer?.borderWidth = 1
-            qrFrame.layer?.borderColor = NSColor(srgbRed: 0.89, green: 0.89, blue: 0.91, alpha: 1).cgColor
-            qrFrame.layer?.masksToBounds = true
-            card.addSubview(qrFrame)
+            // Rounded white bordered QR code container (192x192 holding 184x184 square QR)
+            let qrBoxSize: CGFloat = 192
+            let qrPad: CGFloat = 4
+            let qrBox = NSView(frame: NSRect(x: (cardW - qrBoxSize) * 0.5, y: 100, width: qrBoxSize, height: qrBoxSize))
+            qrBox.wantsLayer = true
+            qrBox.layer?.backgroundColor = NSColor.white.cgColor
+            qrBox.layer?.cornerRadius = 14
+            qrBox.layer?.borderWidth = 1
+            qrBox.layer?.borderColor = KuroUITheme.divider.cgColor
+            qrBox.layer?.masksToBounds = true
+            card.addSubview(qrBox)
 
-            if let qrImg = RewardQrPng.image {
-                let imgView = NSImageView(frame: NSRect(x: 6, y: 5, width: qrFrameW - 12, height: qrFrameH - 10))
-                imgView.image = qrImg
-                imgView.imageScaling = .scaleProportionallyUpOrDown
-                qrFrame.addSubview(imgView)
+            let qrImgView = NSImageView(frame: NSRect(x: qrPad, y: qrPad, width: qrBoxSize - qrPad * 2, height: qrBoxSize - qrPad * 2))
+            qrImgView.imageScaling = .scaleProportionallyUpOrDown
+            qrImgView.wantsLayer = true
+            qrImgView.layer?.cornerRadius = 10
+            qrImgView.layer?.masksToBounds = true
+            if let qrURL = Bundle.main.url(forResource: "neo_reward_qr", withExtension: "png"),
+               let qrImage = NSImage(contentsOf: qrURL) {
+                qrImgView.image = qrImage
+            } else {
+                qrImgView.image = NSApp.applicationIconImage
             }
+            qrBox.addSubview(qrImgView)
 
             let caption = NSTextField(labelWithString: tr(
                 "打开微信扫一扫赞赏 · 也欢迎去 GitHub 点颗 ⭐ Star",
-                "Scan with WeChat · Stars on GitHub are also warmly appreciated ⭐",
-                "Сканируйте в WeChat · Будем рады звёздочке на GitHub ⭐"
+                "Scan with WeChat to tip · Star us on GitHub ⭐",
+                "Поддержите через WeChat · Поставьте ⭐ на GitHub"
             ))
-            caption.font = .systemFont(ofSize: 11)
+            caption.font = .systemFont(ofSize: 11.5, weight: .regular)
             caption.textColor = KuroUITheme.secondaryInk
             caption.alignment = .center
-            caption.frame = NSRect(x: 20, y: 352, width: cardW - 40, height: 18)
+            caption.frame = NSRect(x: 20, y: 300, width: cardW - 40, height: 18)
             card.addSubview(caption)
+
+            let ghBtnW: CGFloat = 216
+            let ghBtn = makeBtn(
+                tr("前往 GitHub 点 Star ⭐", "Star on GitHub ⭐", "Поставить Star на GitHub ⭐"),
+                variant: .primary,
+                action: #selector(onTapOpenGitHub),
+                frame: NSRect(x: (cardW - ghBtnW) * 0.5, y: 328, width: ghBtnW, height: 32),
+                fontSize: 13
+            )
+            card.addSubview(ghBtn)
         }
 
         // MARK: Fixed Footer Bar (always visible across all 3 tabs)

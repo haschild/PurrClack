@@ -835,7 +835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = makeMenuBarCatIcon()
-            button.toolTip = L("KuroCat 黑猫键盘桌宠", "KuroCat Desktop Pet", "KuroCat — питомец-котик")
+            button.toolTip = L("PurrClack 键盘桌宠", "PurrClack Desktop Pet", "PurrClack — питомец-котик")
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -1015,7 +1015,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         // 8. Quit KuroCat
-        let quitItem = NSMenuItem(title: tr("退出 KuroCat", "Quit KuroCat", "Выйти из KuroCat"), action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: tr("退出 PurrClack", "Quit PurrClack", "Выйти из PurrClack"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -1277,10 +1277,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let alert = NSAlert()
             alert.messageText = L("已授权，键盘监听启动失败", "Permission granted, but keyboard monitoring failed to start", "Доступ выдан, но отслеживание клавиатуры не запустилось")
             alert.informativeText = L(
-                "请重启 KuroCat，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)",
-                "Restart KuroCat so macOS can set up keyboard monitoring again.\nApp location: \(Bundle.main.bundlePath)",
-                "Перезапустите KuroCat, чтобы macOS заново включила отслеживание клавиатуры.\nРасположение приложения: \(Bundle.main.bundlePath)")
-            alert.addButton(withTitle: L("重启 KuroCat", "Restart KuroCat", "Перезапустить KuroCat"))
+                "请重启 PurrClack，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)",
+                "Restart PurrClack so macOS can set up keyboard monitoring again.\nApp location: \(Bundle.main.bundlePath)",
+                "Перезапустите PurrClack, чтобы macOS заново включила отслеживание клавиатуры.\nРасположение приложения: \(Bundle.main.bundlePath)")
+            alert.addButton(withTitle: L("重启 PurrClack", "Restart PurrClack", "Перезапустить PurrClack"))
             alert.addButton(withTitle: L("打开输入监控", "Open Input Monitoring", "Открыть «Мониторинг ввода»"))
             alert.addButton(withTitle: L("取消", "Cancel", "Отмена"))
             let response = runModalAlert(alert)
@@ -1296,9 +1296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusItemToolTip() {
         guard let button = statusItem?.button else { return }
         if isPetVisible {
-            button.toolTip = L("KuroCat 黑猫键盘桌宠", "KuroCat Desktop Pet", "KuroCat — питомец-котик")
+            button.toolTip = L("PurrClack 键盘桌宠", "PurrClack Desktop Pet", "PurrClack — питомец-котик")
         } else {
-            button.toolTip = L("KuroCat 黑猫键盘桌宠（已隐藏 · 点击菜单「显示桌宠」唤回）", "KuroCat (Hidden — Click to Show Pet)", "KuroCat (скрыт — выберите «Показать питомца» в меню)")
+            button.toolTip = L("PurrClack 键盘桌宠（已隐藏 · 点击菜单「显示桌宠」唤回）", "PurrClack (Hidden — Click to Show Pet)", "PurrClack (скрыт — выберите «Показать питомца» в меню)")
         }
     }
 
@@ -1407,7 +1407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launchAgentURL: URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        return dir.appendingPathComponent("com.chanke.kurocat.plist")
+        return dir.appendingPathComponent("com.haschild.purrclack.plist")
     }
 
     private func isAutoStartEnabled() -> Bool {
@@ -1423,7 +1423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let appPath = Bundle.main.bundlePath
                 let plist: [String: Any] = [
-                    "Label": "com.chanke.kurocat",
+                    "Label": "com.haschild.purrclack",
                     "ProgramArguments": ["/usr/bin/open", "-a", appPath],
                     "RunAtLoad": true,
                     "KeepAlive": false
@@ -1530,7 +1530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Imported skins
 
     private static let skinWorkshopURLString = "https://workshop.kurocat.cc/"
-    private static let websiteURLString = "https://kurocat.cc"
+    private static let websiteURLString = "https://github.com/haschild/PurrClack"
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }
@@ -1694,7 +1694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openGitHubRepo() {
-        if let url = URL(string: "https://github.com/chanke17/KuroCat") {
+        if let url = URL(string: "https://github.com/haschild/PurrClack") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -1886,22 +1886,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Auto Update Checker & In-App Self-Updater
     //
     // Trust model (same as shared/UpdateVerify.hpp on Windows/Linux):
-    // * The GitHub Release of chanke17/KuroCat is the only source of truth. The REST API reports a
+    // * The GitHub Release of haschild/PurrClack is the only source of truth. The REST API reports a
     //   SHA-256 digest ("digest": "sha256:<hex>") for every release asset.
-    // * The zip may be fetched from the kurocat.cc mirror (faster in mainland China) or GitHub,
-    //   but it is only installed when its SHA-256 matches GitHub's digest AND the extracted app passes
-    //   code-signature validation (and, for a signed build, matches this app's designated requirement).
+    // * The zip is fetched directly from GitHub Releases and is only installed when its SHA-256
+    //   matches GitHub's digest AND the extracted app passes code-signature validation (and, for a
+    //   signed build, matches this app's designated requirement).
     // * Download locations are rebuilt from constants + the validated tag; URLs inside JSON are ignored.
-    // * If GitHub is unreachable, the mirror may still announce a new version, but then the app only
-    //   opens the download page. It never asks for an administrator password.
+    // * Upstream kurocat.cc mirror URLs are intentionally disabled so PurrClack is never overwritten
+    //   by upstream KuroCat.app. It never asks for an administrator password.
 
-    private static let updatePageURLString = "https://github.com/chanke17/KuroCat/releases/latest"
-    private static let updateMirrorPageURLString = "https://kurocat.cc/download/"
-    private static let updateMirrorVersionJSONURLString = "https://kurocat.cc/download/download-manifest.json"
-    private static let githubLatestReleaseAPIURLString = "https://api.github.com/repos/chanke17/KuroCat/releases/latest"
-    private static let githubLatestReleaseWebURLString = "https://github.com/chanke17/KuroCat/releases/latest"
+    private static let updatePageURLString = "https://github.com/haschild/PurrClack/releases"
+    private static let githubLatestReleaseAPIURLString = "https://api.github.com/repos/haschild/PurrClack/releases/latest"
+    private static let githubLatestReleaseWebURLString = "https://github.com/haschild/PurrClack/releases/latest"
     private static let sha256SumsFilename = "SHA256SUMS.txt"
-    private static let macAssetName = "KuroCat-macOS-universal.zip"
+    private static let macAssetName = "PurrClack-macOS-arm64.zip"
     private static let maxSha256SumsBytes = 64 * 1024
     private static let maxUpdateDownloadBytes = 256 * 1024 * 1024
 
@@ -1912,7 +1910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showChangelog() {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
-        let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
+        let title = L("PurrClack v\(currentAppVersion) 更新日志", "What's New in PurrClack v\(currentAppVersion)", "Что нового в PurrClack v\(currentAppVersion)")
         let message = L(
             "• 修复鼠标猫爪贴图裁剪异常（#182）：修复 macOS 加载皮肤工坊编辑器导出的 .kurocat 皮肤时，搭在鼠标上的猫爪尖外侧露出倾斜矩形色块的问题，同时保持腕部自然衔接与全端一致。\n\n• 延续 v1.9.0 全新 3 页签分层设置窗、原位批量皮肤管理（搜索/全选/批量删除）、极简 8 项菜单、64pt 紧凑画布与统一音量滑块体验。",
             "• Fixed Mouse Paw Texture Clipping (#182): Fixed an issue on macOS where .kurocat skins exported from the Workshop editor showed a tilted rectangular color block past the mouse paw tip, while preserving seamless wrist joints across all platforms.\n\n• Includes all v1.9.0 improvements: 3-tab layered Settings, in-place Batch Skin Manager, streamlined 8-item menu, tighter 64pt canvas, and unified sound volume.",
@@ -2024,7 +2022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    /// Parses the 301/302 Location header from https://github.com/chanke17/KuroCat/releases/latest.
+    /// Parses the 301/302 Location header from https://github.com/haschild/PurrClack/releases/latest.
     /// Mirrors `kuro_update::parseReleaseTagFromLocation` in shared/UpdateVerify.hpp.
     private static func parseReleaseTagFromLocation(_ location: String) -> String? {
         let trimmed = location.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n"))
@@ -2043,7 +2041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             path = String(trimmed[splitIdx...])
         }
 
-        let tagPrefix = "/chanke17/KuroCat/releases/tag/"
+        let tagPrefix = "/haschild/PurrClack/releases/tag/"
         guard path.hasPrefix(tagPrefix) else { return nil }
         var rest = String(path.dropFirst(tagPrefix.count))
         if let cutIdx = rest.firstIndex(where: { $0 == "?" || $0 == "#" }) {
@@ -2100,10 +2098,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard isSafeVersionTag(tag), let sha = parseSha256Sums(sha256SumsBody, assetName: assetName) else { return nil }
         return UpdateInfo(
             tag: tag,
-            pageURL: URL(string: "https://github.com/chanke17/KuroCat/releases/tag/\(tag)"),
+            pageURL: URL(string: "https://github.com/haschild/PurrClack/releases/tag/\(tag)"),
             sha256: sha,
-            githubAssetURL: URL(string: "https://github.com/chanke17/KuroCat/releases/download/\(tag)/\(assetName)"),
-            mirrorAssetURL: URL(string: "https://kurocat.cc/downloads/\(tag)/\(assetName)")
+            githubAssetURL: URL(string: "https://github.com/haschild/PurrClack/releases/download/\(tag)/\(assetName)"),
+            mirrorAssetURL: nil
         )
     }
 
@@ -2122,7 +2120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func parseGitHubRelease(from data: Data) -> UpdateInfo? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String, Self.isSafeVersionTag(tag) else { return nil }
-        let pageURL = URL(string: "https://github.com/chanke17/KuroCat/releases/tag/\(tag)")
+        let pageURL = URL(string: "https://github.com/haschild/PurrClack/releases/tag/\(tag)")
         var sha: String?
         if let assets = json["assets"] as? [[String: Any]],
            let asset = assets.first(where: { ($0["name"] as? String) == Self.macAssetName }),
@@ -2135,8 +2133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tag: tag,
             pageURL: pageURL,
             sha256: sha,
-            githubAssetURL: URL(string: "https://github.com/chanke17/KuroCat/releases/download/\(tag)/\(Self.macAssetName)"),
-            mirrorAssetURL: URL(string: "https://kurocat.cc/downloads/\(tag)/\(Self.macAssetName)")
+            githubAssetURL: URL(string: "https://github.com/haschild/PurrClack/releases/download/\(tag)/\(Self.macAssetName)"),
+            mirrorAssetURL: nil
         )
     }
 
@@ -2177,7 +2175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             normalizedTag = "v" + normalizedTag
         }
         guard Self.isSafeVersionTag(normalizedTag) else { return nil }
-        return UpdateInfo(tag: normalizedTag, pageURL: URL(string: Self.updateMirrorPageURLString),
+        return UpdateInfo(tag: normalizedTag, pageURL: URL(string: Self.updatePageURLString),
                           notesZh: notesZh, notesEn: notesEn, notes: notes)
     }
 
@@ -2187,7 +2185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("PurrClack/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
         if githubJSON { req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept") }
 
         URLSession.shared.dataTask(with: req) { data, response, error in
@@ -2212,7 +2210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let delegate = NoRedirectSessionDelegate()
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
-        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("PurrClack/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
 
         session.dataTask(with: req) { _, response, error in
             defer { session.finishTasksAndInvalidate() }
@@ -2228,12 +2226,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func fetchGitHubSha256Sums(tag: String, completion: @escaping (UpdateInfo?) -> Void) {
         guard Self.isSafeVersionTag(tag),
-              let url = URL(string: "https://github.com/chanke17/KuroCat/releases/download/\(tag)/\(Self.sha256SumsFilename)") else {
+              let url = URL(string: "https://github.com/haschild/PurrClack/releases/download/\(tag)/\(Self.sha256SumsFilename)") else {
             completion(nil)
             return
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
-        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("PurrClack/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: req) { data, response, error in
             guard error == nil, let http = response as? HTTPURLResponse,
@@ -2303,53 +2301,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // 1) Authoritative GitHub Releases (REST API -> rate-limit-proof 302 Location + SHA256SUMS.txt).
-        // 2) Mirror download-manifest.json (display-only release notes, and notify-only fallback if GitHub is unavailable).
-        let group = DispatchGroup()
-        var githubResult: UpdateInfo?
-        var fallbackWebTag: String?
-        var mirrorResult: UpdateInfo?
-
-        group.enter()
+        // Authoritative GitHub Releases only (REST API -> rate-limit-proof 302 Location + SHA256SUMS.txt).
+        // Upstream kurocat.cc mirror is intentionally disabled for PurrClack.
         fetchAuthoritativeGitHubUpdate { info, webTag in
-            githubResult = info
-            fallbackWebTag = webTag
-            group.leave()
-        }
-
-        group.enter()
-        fetchUpdateEndpoint(Self.updateMirrorVersionJSONURLString, parse: parseMirrorVersion) { mirror in
-            mirrorResult = mirror
-            group.leave()
-        }
-
-        group.notify(queue: DispatchQueue.global(qos: .utility)) { [weak self] in
-            guard let self else { return }
-            if var github = githubResult {
-                // Notes in the mirror may describe a different release than GitHub's latest.
-                if let mirror = mirrorResult, mirror.tag == github.tag {
-                    github.notesZh = mirror.notesZh
-                    github.notesEn = mirror.notesEn
-                    github.notes = mirror.notes
-                }
-                finish(github)
-                return
-            }
-            if let mirror = mirrorResult {
-                finish(mirror)
-                return
-            }
-            self.fetchUpdateEndpoint(Self.updateMirrorPageURLString, parse: self.parseMirrorVersion) { page in
-                if let page {
-                    finish(page)
-                } else if let webTag = fallbackWebTag {
-                    finish(UpdateInfo(
-                        tag: webTag,
-                        pageURL: URL(string: "https://github.com/chanke17/KuroCat/releases/tag/\(webTag)")
-                    ))
-                } else {
-                    finish(nil)
-                }
+            if let info {
+                finish(info)
+            } else if let webTag {
+                finish(UpdateInfo(
+                    tag: webTag,
+                    pageURL: URL(string: "https://github.com/haschild/PurrClack/releases/tag/\(webTag)")
+                ))
+            } else {
+                finish(nil)
             }
         }
     }
@@ -2464,7 +2427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 "\n\nСейчас не удаётся проверить обновление через GitHub, поэтому автоматическая установка недоступна. «Обновить сейчас» откроет страницу загрузки.")
         }
         presentNonModalUpdatePrompt(
-            title: L("发现 KuroCat 新版本 \(latestTag)", "New KuroCat \(latestTag) Available", "Доступна новая версия KuroCat \(latestTag)"),
+            title: L("发现 PurrClack 新版本 \(latestTag)", "New PurrClack \(latestTag) Available", "Доступна новая версия PurrClack \(latestTag)"),
             message: message,
             primaryTitle: L("立即更新", "Update Now", "Обновить сейчас"),
             secondaryTitle: L("打开下载页", "Download Page", "Страница загрузки"),
@@ -2502,17 +2465,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let folder = parentDir.path
             handleUpdateDownloadFailure(message: L(
                 "没有权限写入应用所在的文件夹：\n\(folder)\n\n是否打开下载页手动下载并替换？",
-                "KuroCat can't write to the folder it's installed in:\n\(folder)\n\nOpen the download page to download and replace it manually?",
-                "У KuroCat нет прав на запись в папку, где он установлен:\n\(folder)\n\nОткрыть страницу загрузки, чтобы скачать и заменить приложение вручную?"))
+                "PurrClack can't write to the folder it's installed in:\n\(folder)\n\nOpen the download page to download and replace it manually?",
+                "У PurrClack нет прав на запись в папку, где он установлен:\n\(folder)\n\nОткрыть страницу загрузки, чтобы скачать и заменить приложение вручную?"))
             return
         }
         isUpdating = true
 
         let fm = FileManager.default
-        let workDir = fm.temporaryDirectory.appendingPathComponent("KuroCatUpdate-\(UUID().uuidString)")
+        let workDir = fm.temporaryDirectory.appendingPathComponent("PurrClackUpdate-\(UUID().uuidString)")
         let zipURL = workDir.appendingPathComponent(Self.macAssetName)
         let extractDir = workDir.appendingPathComponent("extracted")
-        let sources = [availableAssetMirrorURL, githubURL].compactMap { $0 }
+        let sources = [githubURL]
 
         func fail() {
             try? fm.removeItem(at: workDir)
@@ -2522,11 +2485,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // Try the kurocat.cc mirror first, then fall back to GitHub; accept whichever download matches GitHub's SHA-256.
+        // Download directly from GitHub Releases (haschild/PurrClack) and verify SHA-256.
         func attempt(_ index: Int) {
             guard index < sources.count else { fail(); return }
             var req = URLRequest(url: sources[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-            req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+            req.setValue("PurrClack/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
             URLSession.shared.downloadTask(with: req) { tempURL, response, error in
                 let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard error == nil, let tempURL, httpStatus == 200 else { attempt(index + 1); return }
@@ -2536,11 +2499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     try fm.moveItem(at: tempURL, to: zipURL)
                     let data = try Data(contentsOf: zipURL, options: .mappedIfSafe)
                     guard data.count > 50_000, data.count <= Self.maxUpdateDownloadBytes else {
-                        throw NSError(domain: "KuroCatUpdate", code: 1)
+                        throw NSError(domain: "PurrClackUpdate", code: 1)
                     }
                     let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                     guard actual == expectedSHA else {
-                        NSLog("[KuroCat] Update from %@ rejected: SHA-256 mismatch", sources[index].host ?? "?")
+                        NSLog("[PurrClack] Update from %@ rejected: SHA-256 mismatch", sources[index].host ?? "?")
                         attempt(index + 1)
                         return
                     }
@@ -2557,24 +2520,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     try unzip.run()
                     unzip.waitUntilExit()
                     guard unzip.terminationStatus == 0 else {
-                        throw NSError(domain: "KuroCatUpdate", code: 2)
+                        throw NSError(domain: "PurrClackUpdate", code: 2)
                     }
 
-                    let newAppURL = extractDir.appendingPathComponent("KuroCat.app")
-                    guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/KuroCat").path) else {
-                        throw NSError(domain: "KuroCatUpdate", code: 3)
+                    let newAppURL = extractDir.appendingPathComponent("PurrClack.app")
+                    guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/PurrClack").path) else {
+                        throw NSError(domain: "PurrClackUpdate", code: 3)
                     }
                     guard Self.verifyCodeSignature(of: newAppURL) else {
-                        NSLog("[KuroCat] Update rejected: code signature check failed")
-                        throw NSError(domain: "KuroCatUpdate", code: 4)
+                        NSLog("[PurrClack] Update rejected: code signature check failed")
+                        throw NSError(domain: "PurrClackUpdate", code: 4)
                     }
 
                     // Stage into a unique sibling path in the same parent directory so the final
                     // swap is an atomic same-filesystem rename and copy failures never touch the
                     // installed app.
                     let updateToken = UUID().uuidString
-                    let stagedAppURL = parentDir.appendingPathComponent(".KuroCat.staging-\(updateToken).app")
-                    let backupAppURL = parentDir.appendingPathComponent(".KuroCat.backup-\(updateToken).app")
+                    let stagedAppURL = parentDir.appendingPathComponent(".PurrClack.staging-\(updateToken).app")
+                    let backupAppURL = parentDir.appendingPathComponent(".PurrClack.backup-\(updateToken).app")
                     stagedAppToClean = stagedAppURL
                     try? fm.removeItem(at: stagedAppURL)
                     try? fm.removeItem(at: backupAppURL)
@@ -2585,7 +2548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     try stageCopy.run()
                     stageCopy.waitUntilExit()
                     guard stageCopy.terminationStatus == 0 else {
-                        throw NSError(domain: "KuroCatUpdate", code: 5)
+                        throw NSError(domain: "PurrClackUpdate", code: 5)
                     }
 
                     // Ensure no inherited quarantine attribute triggers re-approval after self-update.
@@ -2598,11 +2561,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         stripQuarantine.waitUntilExit()
                     }
 
-                    let stagedBinaryPath = stagedAppURL.appendingPathComponent("Contents/MacOS/KuroCat").path
+                    let stagedBinaryPath = stagedAppURL.appendingPathComponent("Contents/MacOS/PurrClack").path
                     guard fm.isExecutableFile(atPath: stagedBinaryPath),
                           Self.verifyCodeSignature(of: stagedAppURL) else {
-                        NSLog("[KuroCat] Update rejected: staged bundle verification failed")
-                        throw NSError(domain: "KuroCatUpdate", code: 6)
+                        NSLog("[PurrClack] Update rejected: staged bundle verification failed")
+                        throw NSError(domain: "PurrClackUpdate", code: 6)
                     }
 
                     DispatchQueue.main.async {
@@ -2696,7 +2659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             fi
         done
 
-        if [ ! -d "$staged" ] || [ ! -x "$staged/Contents/MacOS/KuroCat" ]; then
+        if [ ! -d "$staged" ] || [ ! -x "$staged/Contents/MacOS/PurrClack" ]; then
             rm -rf "$staged" "$tmp" 2>/dev/null || true
             open -n "$dst" 2>/dev/null || open "$dst" 2>/dev/null || true
             exit 1
@@ -2830,7 +2793,7 @@ private final class UpdatePromptWindowController: NSWindowController, NSWindowDe
             backing: .buffered,
             defer: false
         )
-        win.title = L("KuroCat 更新提醒", "KuroCat Update", "Обновление KuroCat")
+        win.title = L("PurrClack 更新提醒", "PurrClack Update", "Обновление PurrClack")
         win.isReleasedWhenClosed = false
         super.init(window: win)
         win.delegate = self

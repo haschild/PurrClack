@@ -892,7 +892,8 @@ enum CatRenderer {
                                                   skin: SkinSpec, eyeTheme: EyeColorTheme,
                                                   keyboardTheme: KeyboardTheme, whiteOutline: Bool,
                                                   flipped: Bool = false,
-                                                  overrideSkinIris: Bool = false) {
+                                                  overrideSkinIris: Bool = false,
+                                                  isSwapPass: Bool = false) {
         let breath = physics.breathingOffset
         let scruff = max(0, min(1, physics.scruffDrag.value))
         let lie = max(0, min(1, physics.lieIntensity.value))
@@ -976,6 +977,9 @@ enum CatRenderer {
         // 4. 3D-Projected Ears (behind crown silhouette so seal-point ears emerge cleanly from cream skull!)
         drawEarsLayer(in: ctx, center: localHeadCenter, physics: physics, skin: skin)
 
+        // 4b. 够鼠标的左臂：画在躯干之下（z 序在身体后面），臂根被躯干轮廓盖住，不会「手和身体断开」
+        drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin, behindPass: true)
+
         // 5. Unified C1-Continuous Head + Neck + Pear Torso Silhouette (+ regions, colour-point mask, marks)
         drawUnifiedSilhouette(
             in: ctx,
@@ -1002,7 +1006,7 @@ enum CatRenderer {
                 drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, skin: skin)
             }
             drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, skin: skin)
-            if physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25 && dizzy <= 0.35 && lie <= 0.45 {
+            if !isSwapPass && physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25 && dizzy <= 0.35 && lie <= 0.45 {
                 drawHeldStylus(in: ctx, physics: physics, theme: keyboardTheme, eyeTheme: eyeTheme)
             }
         }
@@ -1086,57 +1090,435 @@ enum CatRenderer {
         }
     }
 
-    // MARK: - 换肤过渡（新猫从左侧入场 → 顶头 → 旧猫从右侧离场）
+    // MARK: - 换肤小剧场（5 猫专属招式 + 面对面互动 + 戏精气泡 + 漫画符号 + 敲键拉偏架）
+
+    private struct SwapCatExpr {
+        var headYaw: CGFloat = 0
+        var bodyYaw: CGFloat = 0
+        var headTilt: CGFloat = 0
+        var headPitch: CGFloat = 0
+        var eyeGazeX: CGFloat = 0
+        var eyeGazeY: CGFloat = 0
+        var earFold: CGFloat = 0
+        var anger: CGFloat = 0
+        var pupilScale: CGFloat = 1.0
+        var rightPawOffset: CGPoint = .zero
+        var leftPawOffset: CGPoint = .zero
+    }
+
+    private enum SwapComicMarkKind {
+        case angerVein   // 💢
+        case lightning   // ⚡
+        case exclaim     // ❗
+        case sweat       // 💦
+    }
+
+    private struct SwapComicMark {
+        var kind: SwapComicMarkKind
+        var pos: CGPoint
+        var scale: CGFloat = 1.0
+        var alpha: CGFloat = 1.0
+    }
 
     private struct SkinSwapPose {
         var newX: CGFloat = 0
         var oldX: CGFloat = 0
         var newLiftY: CGFloat = 0
         var oldLiftY: CGFloat = 0
-        var newScale: CGFloat = 1
-        var oldScale: CGFloat = 1
+        var newScaleX: CGFloat = 1
+        var newScaleY: CGFloat = 1
+        var oldScaleX: CGFloat = 1
+        var oldScaleY: CGFloat = 1
+        var newRot: CGFloat = 0
+        var oldRot: CGFloat = 0
+        var newAlpha: CGFloat = 1
         var oldAlpha: CGFloat = 1
+        var newExpr = SwapCatExpr()
+        var oldExpr = SwapCatExpr()
+        var newOnTop: Bool = true
+        var impactCenter: CGPoint = CGPoint(x: 184, y: 150)
+        var impactProgress: CGFloat = -1 // 0..1 之间显示撞击星花
+        var comicMarks: [SwapComicMark] = []
     }
 
     private static func skinSwapPose(_ swap: CatPhysics.SkinSwapState) -> SkinSwapPose {
-        let inD = CatPhysics.skinSwapIncomingDuration
-        let bumpD = CatPhysics.skinSwapBumpDuration
-        let outD = CatPhysics.skinSwapOutgoingDuration
         let t = swap.elapsed
-        var pose = SkinSwapPose()
+        let inEnd = CatPhysics.skinSwapIncomingEnd       // 0.60
+        let standEnd = CatPhysics.skinSwapStandoffEnd    // 1.45
+        let actEnd = CatPhysics.skinSwapActionEnd        // 2.35
+        let total = CatPhysics.skinSwapTotalDuration     // 3.00
+        let boost: CGFloat = swap.wasBoostedByUser ? 1.25 : 1.0
 
         func clamp01(_ v: CGFloat) -> CGFloat { max(0, min(1, v)) }
         func easeOut(_ v: CGFloat) -> CGFloat { let u = clamp01(v); return 1 - pow(1 - u, 3) }
         func easeIn(_ v: CGFloat) -> CGFloat { let u = clamp01(v); return u * u * u }
         func smooth(_ v: CGFloat) -> CGFloat { let u = clamp01(v); return u * u * (3 - 2 * u) }
+        func lerp(_ a: CGFloat, _ b: CGFloat, _ k: CGFloat) -> CGFloat { a + (b - a) * k }
 
-        // 新猫从画面左侧外滑入，停在旧猫左边；两头在顶头阶段刚好抵住。
-        let startX: CGFloat = -250
-        let meetNew: CGFloat = -66
-        let meetOld: CGFloat = 4
+        var pose = SkinSwapPose()
+        let seatX = CatPhysics.seatAnchor.x
 
-        if t < inD {
-            let u = t / inD
-            pose.newX = startX + (meetNew - startX) * smooth(u)
-            pose.oldX = meetOld * smooth(u)
-            pose.newLiftY = -6 * sin(.pi * u) // 小碎步的上下起伏
-        } else if t < inD + bumpD {
-            let u = (t - inD) / bumpD
-            // 0..0.3 撞上去，之后回弹
-            let hit: CGFloat = u < 0.30 ? easeOut(u / 0.30) : 1 - smooth((u - 0.30) / 0.70)
-            pose.newX = meetNew + 10 * hit
-            pose.oldX = meetOld + 8 * hit
-            pose.newLiftY = 2 * hit
-            pose.oldLiftY = 2 * hit
-            pose.newScale = 1 - 0.03 * hit
-            pose.oldScale = 1 - 0.03 * hit
-        } else {
-            let u = (t - inD - bumpD) / outD
-            pose.newX = meetNew + (0 - meetNew) * easeOut(u)
-            pose.oldX = meetOld + 330 * easeIn(u)
-            pose.oldAlpha = 1 - smooth((u - 0.50) / 0.50)
-            pose.newLiftY = -3 * sin(.pi * u)
+        switch swap.style {
+        // 1. 经典小黑猫 — 高冷拍走
+        case .slap:
+            let meetNew: CGFloat = -54
+            let meetOld: CGFloat = 48
+            if t < inEnd {
+                let u = smooth(t / inEnd)
+                pose.newX = lerp(-230, meetNew, u)
+                pose.oldX = lerp(0, meetOld, u)
+                pose.newExpr.headYaw = 0.85 * u
+                pose.newExpr.bodyYaw = 0.55 * u
+                pose.newExpr.eyeGazeX = 0.90 * u
+                pose.oldExpr.headYaw = -0.80 * u
+                pose.oldExpr.bodyYaw = -0.50 * u
+                pose.oldExpr.eyeGazeX = -0.85 * u
+            } else if t < standEnd {
+                let u = clamp01((t - inEnd) / (standEnd - inEnd))
+                pose.newX = meetNew
+                pose.oldX = meetOld
+                // 高冷微斜眼，不炸毛
+                pose.newExpr = SwapCatExpr(headYaw: 0.88, bodyYaw: 0.58, headTilt: -0.09, headPitch: -0.05,
+                                           eyeGazeX: 0.95, eyeGazeY: -0.10, earFold: 0, anger: 0, pupilScale: 0.92)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.88, bodyYaw: -0.55, headTilt: 0.11 * sin(u * .pi),
+                                           headPitch: 0, eyeGazeX: -0.92, eyeGazeY: 0, earFold: 0.15, anger: 0, pupilScale: 1.05)
+            } else if t < actEnd {
+                let u = clamp01((t - standEnd) / (actEnd - standEnd))
+                // 0..0.20 蓄力微后仰抬爪，0.20..0.44 猛前倾一“啪”，0.44..1.0 回位
+                let lunge: CGFloat
+                let pawPunch: CGFloat
+                if u < 0.20 {
+                    let k = smooth(u / 0.20)
+                    lunge = -0.25 * k
+                    pawPunch = -0.3 * k
+                } else if u < 0.44 {
+                    let k = easeOut((u - 0.20) / 0.24)
+                    lunge = lerp(-0.25, 1.0, k)
+                    pawPunch = lerp(-0.3, 1.0, k)
+                } else {
+                    let k = smooth((u - 0.44) / 0.56)
+                    lunge = lerp(1.0, 0.0, k)
+                    pawPunch = lerp(1.0, 0.0, k)
+                }
+                pose.newX = meetNew + 34 * lunge * min(1.15, boost)
+                pose.newRot = 0.14 * lunge
+                pose.newExpr = SwapCatExpr(
+                    headYaw: 0.90, bodyYaw: 0.65, headTilt: -0.06, headPitch: 0.06 * max(0, lunge),
+                    eyeGazeX: 0.95, eyeGazeY: 0, earFold: 0.05, anger: 0, pupilScale: 0.88,
+                    rightPawOffset: CGPoint(x: 42 * max(0, pawPunch), y: -44 * max(0, pawPunch) - 18 * max(0, -pawPunch))
+                )
+                // 旧猫 0.26 起受惊后仰向右滑飞淡出
+                let hitU = clamp01((u - 0.24) / 0.76)
+                let fly = easeIn(hitU)
+                pose.oldX = meetOld + 295 * boost * fly
+                pose.oldLiftY = -22 * sin(hitU * .pi)
+                pose.oldRot = 0.34 * boost * easeOut(min(1, hitU * 1.8))
+                pose.oldAlpha = 1 - smooth((hitU - 0.45) / 0.55)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.85, bodyYaw: -0.45, headTilt: 0.18 * hitU,
+                                           headPitch: -0.18 * hitU, eyeGazeX: -0.95, eyeGazeY: -0.15,
+                                           earFold: 0.65 * easeOut(hitU), anger: 0, pupilScale: 1.32)
+                if u >= 0.22 && u <= 0.60 {
+                    pose.impactCenter = CGPoint(x: seatX + pose.newX + 46, y: 150)
+                    pose.impactProgress = (u - 0.22) / 0.38
+                }
+            } else {
+                let u = easeOut((t - actEnd) / (total - actEnd))
+                pose.newX = lerp(meetNew, 0, u)
+                pose.newLiftY = -4 * sin(u * .pi)
+                pose.oldAlpha = 0
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.85, 0, u), bodyYaw: lerp(0.55, 0, u),
+                                           eyeGazeX: lerp(0.85, 0, u))
+            }
+
+        // 2. 暹罗猫 — 炸毛角力顶飞
+        case .headbutt:
+            let meetNew: CGFloat = -50
+            let meetOld: CGFloat = 46
+            if t < inEnd {
+                let u = easeOut(t / inEnd)
+                pose.newX = lerp(-245, meetNew, u)
+                pose.oldX = lerp(0, meetOld, smooth(t / inEnd))
+                pose.newRot = 0.10 * (1 - u)
+                pose.newExpr = SwapCatExpr(headYaw: 0.92 * u, bodyYaw: 0.65 * u, headPitch: 0.12 * u,
+                                           eyeGazeX: 0.95 * u, earFold: 0.78 * u, anger: 0.92 * u, pupilScale: 0.85)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.88 * u, bodyYaw: -0.58 * u,
+                                           eyeGazeX: -0.92 * u, earFold: 0.55 * u, anger: 0.65 * u)
+            } else if t < standEnd {
+                let u = clamp01((t - inEnd) / (standEnd - inEnd))
+                let shake = sin(t * 44) * 2.2
+                pose.newX = meetNew + shake
+                pose.oldX = meetOld - shake * 0.85
+                pose.newExpr = SwapCatExpr(headYaw: 0.94, bodyYaw: 0.70, headTilt: 0.05, headPitch: 0.16,
+                                           eyeGazeX: 0.95, eyeGazeY: 0.05, earFold: 0.84, anger: 0.98, pupilScale: 0.82)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.92, bodyYaw: -0.66, headTilt: -0.05, headPitch: 0.12,
+                                           eyeGazeX: -0.95, eyeGazeY: 0.05, earFold: 0.72, anger: 0.85, pupilScale: 0.86)
+                let pulse: CGFloat = 0.92 + 0.18 * abs(sin(t * 14))
+                pose.comicMarks.append(SwapComicMark(kind: .angerVein, pos: CGPoint(x: seatX + pose.newX - 24, y: 92), scale: pulse, alpha: min(1, u * 4)))
+                pose.comicMarks.append(SwapComicMark(kind: .lightning, pos: CGPoint(x: seatX - 2, y: 112 + sin(t * 28) * 3), scale: 1.05, alpha: 0.75 + 0.25 * sin(t * 24)))
+            } else if t < actEnd {
+                let u = clamp01((t - standEnd) / (actEnd - standEnd))
+                if u < 0.42 {
+                    // 第一回合头槌：猛撞后互相回弹
+                    let r = u / 0.42
+                    let clash: CGFloat = r < 0.42 ? easeOut(r / 0.42) : 1 - smooth((r - 0.42) / 0.58)
+                    pose.newX = meetNew + 26 * clash
+                    pose.oldX = meetOld - 16 * clash + 10 * max(0, r - 0.42)
+                    pose.newScaleX = 1 - 0.08 * clash
+                    pose.newScaleY = 1 + 0.06 * clash
+                    pose.oldScaleX = 1 - 0.08 * clash
+                    pose.oldScaleY = 1 + 0.06 * clash
+                    pose.newRot = 0.14 * clash
+                    pose.oldRot = -0.10 * clash
+                    if r >= 0.30 && r <= 0.85 {
+                        pose.impactCenter = CGPoint(x: seatX + 2, y: 124)
+                        pose.impactProgress = (r - 0.30) / 0.55
+                    }
+                    pose.oldExpr = SwapCatExpr(headYaw: -0.92, bodyYaw: -0.65, earFold: 0.76, anger: 0.90)
+                } else {
+                    // 第二回合全力顶飞！
+                    let r = (u - 0.42) / 0.58
+                    let charge: CGFloat = r < 0.26 ? easeOut(r / 0.26) : 1 - smooth((r - 0.26) / 0.74)
+                    pose.newX = meetNew + 44 * charge * min(1.18, boost)
+                    pose.newRot = 0.20 * charge
+                    pose.newScaleX = 1 + 0.06 * charge
+                    let fly = easeIn(clamp01((r - 0.14) / 0.86))
+                    pose.oldX = meetOld + 320 * boost * fly
+                    pose.oldLiftY = -58 * sin(min(1, fly * 1.15) * .pi)
+                    pose.oldRot = 0.72 * boost * easeOut(min(1, r * 1.4))
+                    pose.oldAlpha = 1 - smooth((r - 0.52) / 0.48)
+                    pose.oldExpr = SwapCatExpr(headYaw: -0.75, bodyYaw: -0.4, headPitch: -0.25,
+                                               eyeGazeX: -0.8, earFold: 0.88, anger: 0.4, pupilScale: 1.38)
+                    if r >= 0.14 && r <= 0.65 {
+                        pose.impactCenter = CGPoint(x: seatX + pose.newX + 38, y: 120)
+                        pose.impactProgress = (r - 0.14) / 0.51
+                    }
+                }
+                pose.newExpr = SwapCatExpr(headYaw: 0.94, bodyYaw: 0.70, headPitch: 0.18,
+                                           eyeGazeX: 0.95, earFold: 0.82, anger: 0.95, pupilScale: 0.84)
+            } else {
+                let u = easeOut((t - actEnd) / (total - actEnd))
+                pose.newX = lerp(meetNew, 0, u)
+                pose.newLiftY = -5 * sin(u * .pi)
+                pose.oldAlpha = 0
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.90, 0, u), bodyYaw: lerp(0.65, 0, u),
+                                           eyeGazeX: lerp(0.90, 0, u),
+                                           earFold: lerp(0.75, 0, u), anger: lerp(0.8, 0, u))
+            }
+
+        // 3. 银虎斑美短 — 空降突袭吓跑
+        case .ambush:
+            let meetNew: CGFloat = -54
+            let meetOld: CGFloat = 50
+            if t < inEnd {
+                let u = t / inEnd
+                pose.newX = meetNew
+                if u < 0.70 {
+                    // 高空垂直坠落（拉伸感）
+                    let f = easeIn(u / 0.70)
+                    pose.newLiftY = lerp(-235, 0, f)
+                    pose.newScaleX = lerp(0.86, 0.94, f)
+                    pose.newScaleY = lerp(1.18, 1.06, f)
+                    pose.oldX = 0
+                } else {
+                    // 落地压扁回弹 squash & stretch！旧猫被震起小跳
+                    let b = (u - 0.70) / 0.30
+                    let squash = sin(b * .pi)
+                    pose.newLiftY = 4 * squash
+                    pose.newScaleX = 1 + 0.24 * squash
+                    pose.newScaleY = 1 - 0.22 * squash
+                    pose.oldX = lerp(0, meetOld, easeOut(b))
+                    pose.oldLiftY = -20 * sin(b * .pi)
+                    pose.impactCenter = CGPoint(x: seatX + meetNew, y: 222)
+                    pose.impactProgress = b
+                }
+                pose.newExpr = SwapCatExpr(headYaw: 0.88, bodyYaw: 0.55, headPitch: 0.20,
+                                           eyeGazeX: 0.92, earFold: 0.20, pupilScale: 1.15)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.92 * smooth(max(0, u - 0.62) / 0.38),
+                                           bodyYaw: -0.55 * smooth(max(0, u - 0.62) / 0.38),
+                                           eyeGazeX: -0.95, pupilScale: 1.38)
+            } else if t < standEnd {
+                let u = clamp01((t - inEnd) / (standEnd - inEnd))
+                pose.newX = meetNew
+                pose.oldX = meetOld
+                // 新猫低伏狩猎蓄力
+                pose.newScaleX = 1.06
+                pose.newScaleY = 0.93
+                pose.newLiftY = 4
+                pose.newExpr = SwapCatExpr(headYaw: 0.92, bodyYaw: 0.65, headPitch: 0.24,
+                                           eyeGazeX: 0.95, earFold: 0.35, pupilScale: 1.25)
+                // 旧猫吓得原地小跳 + 冒 ❗
+                let hop = u < 0.35 ? sin((u / 0.35) * .pi) : 0
+                pose.oldLiftY = -14 * hop
+                pose.oldExpr = SwapCatExpr(headYaw: -0.94, bodyYaw: -0.60, headPitch: -0.10,
+                                           eyeGazeX: -0.95, earFold: 0.72, pupilScale: 1.40)
+                let exScale: CGFloat = u < 0.18 ? lerp(0.4, 1.25, easeOut(u / 0.18)) : 1.05
+                pose.comicMarks.append(SwapComicMark(kind: .exclaim, pos: CGPoint(x: seatX + pose.oldX + 34, y: 84 + pose.oldLiftY), scale: exScale, alpha: 1))
+            } else if t < actEnd {
+                let u = clamp01((t - standEnd) / (actEnd - standEnd))
+                // 新猫俯身前扑一小步“哈！”
+                let pounce: CGFloat = u < 0.32 ? sin((u / 0.32) * .pi) : 0
+                let settleSlide = u < 0.32 ? easeOut(u / 0.32) : 1 - smooth((u - 0.32) / 0.68) * 0.4
+                pose.newX = meetNew + 34 * settleSlide * min(1.15, boost)
+                pose.newLiftY = -14 * pounce
+                pose.newRot = 0.13 * pounce
+                pose.newExpr = SwapCatExpr(headYaw: 0.92, bodyYaw: 0.68, headPitch: 0.14,
+                                           eyeGazeX: 0.95, earFold: 0.30, pupilScale: 1.28)
+                // 旧猫冒 💦 极速向右蹿走
+                let flee = easeIn(clamp01((u - 0.08) / 0.72))
+                pose.oldX = meetOld + 345 * boost * flee
+                pose.oldLiftY = -10 * abs(sin(u * .pi * 5)) * (1 - flee)
+                pose.oldScaleX = 1 + 0.16 * min(1, u * 3)
+                pose.oldScaleY = 1 - 0.12 * min(1, u * 3)
+                pose.oldAlpha = 1 - smooth((u - 0.42) / 0.44)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.60, bodyYaw: 0.35, headPitch: -0.12,
+                                           eyeGazeX: -0.95, earFold: 0.85, pupilScale: 1.42)
+                if pose.oldAlpha > 0.15 {
+                    pose.comicMarks.append(SwapComicMark(kind: .sweat, pos: CGPoint(x: seatX + pose.oldX - 30, y: 102 + pose.oldLiftY), scale: 1.05, alpha: pose.oldAlpha))
+                }
+                if u >= 0.06 && u <= 0.42 {
+                    pose.impactCenter = CGPoint(x: seatX + pose.newX + 36, y: 142)
+                    pose.impactProgress = (u - 0.06) / 0.36
+                }
+            } else {
+                let u = easeOut((t - actEnd) / (total - actEnd))
+                pose.newX = lerp(meetNew + 20, 0, u)
+                pose.newLiftY = -4 * sin(u * .pi)
+                pose.oldAlpha = 0
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.88, 0, u), bodyYaw: lerp(0.60, 0, u),
+                                           eyeGazeX: lerp(0.88, 0, u), earFold: lerp(0.25, 0, u))
+            }
+
+        // 4. 橘白猫 — 吨位霸主挤走
+        case .squish:
+            let meetNew: CGFloat = -54
+            let meetOld: CGFloat = 46
+            if t < inEnd {
+                let u = t / inEnd
+                let s = smooth(u)
+                // 慢悠悠大摇大摆晃进来
+                pose.newX = lerp(-220, meetNew, s)
+                pose.newRot = sin(u * .pi * 3) * 0.09
+                pose.newLiftY = -abs(sin(u * .pi * 3)) * 5
+                pose.oldX = lerp(0, meetOld, s)
+                pose.newExpr = SwapCatExpr(headYaw: 0.80 * s, bodyYaw: 0.50 * s, eyeGazeX: 0.88 * s)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.82 * s, bodyYaw: -0.50 * s, eyeGazeX: -0.90 * s)
+            } else if t < standEnd {
+                let u = clamp01((t - inEnd) / (standEnd - inEnd))
+                // 蓄力膨胀（吨位感）
+                let puff = smooth(u)
+                pose.newX = meetNew
+                pose.oldX = meetOld
+                pose.newScaleX = lerp(1.0, 1.15, puff)
+                pose.newScaleY = lerp(1.0, 0.96, puff)
+                pose.newExpr = SwapCatExpr(headYaw: 0.85, bodyYaw: 0.55, headTilt: -0.05,
+                                           eyeGazeX: 0.92, earFold: 0.08, pupilScale: 1.0)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.90, bodyYaw: -0.60, headTilt: 0.08 * puff,
+                                           eyeGazeX: -0.95, earFold: 0.35 * puff, pupilScale: 1.18)
+            } else if t < actEnd {
+                let u = clamp01((t - standEnd) / (actEnd - standEnd))
+                // 强行横挤到正中，旧猫被明显压扁至 scaleX ~ 0.66、scaleY ~ 1.14 后滑走
+                let push = easeOut(min(1, u / 0.65))
+                pose.newX = lerp(meetNew, 4, push)
+                let bulge = sin(min(1, u / 0.70) * .pi)
+                pose.newScaleX = 1.04 + 0.16 * bulge * min(1.12, boost)
+                pose.newScaleY = 0.98 - 0.06 * bulge
+                pose.newRot = 0.07 * bulge
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.85, 0.35, push), bodyYaw: lerp(0.55, 0.20, push),
+                                           eyeGazeX: 0.85, earFold: 0.12)
+
+                let squishPhase = clamp01(u / 0.55)
+                let slideOut = easeIn(clamp01((u - 0.45) / 0.55))
+                pose.oldX = meetOld + 26 * easeOut(squishPhase) + 275 * boost * slideOut
+                pose.oldScaleX = lerp(1.0, 0.66, easeOut(squishPhase))
+                pose.oldScaleY = lerp(1.0, 1.14, easeOut(squishPhase))
+                pose.oldRot = 0.14 * easeOut(squishPhase) + 0.16 * slideOut
+                pose.oldAlpha = 1 - smooth((u - 0.62) / 0.38)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.92, bodyYaw: -0.60, headPitch: 0.08,
+                                           eyeGazeX: -0.95, earFold: 0.78, pupilScale: 1.32)
+                if pose.oldAlpha > 0.15 {
+                    pose.comicMarks.append(SwapComicMark(kind: .sweat, pos: CGPoint(x: seatX + pose.oldX + 26, y: 96), scale: 1.0, alpha: pose.oldAlpha))
+                }
+                if u >= 0.14 && u <= 0.52 {
+                    pose.impactCenter = CGPoint(x: seatX + pose.newX + 42, y: 170)
+                    pose.impactProgress = (u - 0.14) / 0.38
+                }
+            } else {
+                let u = easeOut((t - actEnd) / (total - actEnd))
+                let bounce = sin(u * .pi)
+                pose.newX = lerp(4, 0, u)
+                pose.newScaleX = 1 + 0.05 * bounce
+                pose.newScaleY = 1 - 0.04 * bounce
+                pose.oldAlpha = 0
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.35, 0, u), bodyYaw: lerp(0.20, 0, u),
+                                           eyeGazeX: lerp(0.60, 0, u))
+            }
+
+        // 5. 三花猫 — 机灵抢键盘
+        case .snatch:
+            let meetNew: CGFloat = -58
+            let meetOld: CGFloat = 44
+            if t < inEnd {
+                let u = t / inEnd
+                let s = easeOut(u)
+                // 轻巧小碎步高频弹跳滑入
+                pose.newX = lerp(-235, meetNew, s)
+                pose.newLiftY = -abs(sin(u * .pi * 4)) * 8
+                pose.oldX = lerp(0, meetOld, smooth(u))
+                pose.newExpr = SwapCatExpr(headYaw: 0.88 * s, bodyYaw: 0.58 * s, headTilt: 0.08 * sin(u * .pi * 4),
+                                           eyeGazeX: 0.92 * s, pupilScale: 1.12)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.82 * s, bodyYaw: -0.48 * s, eyeGazeX: -0.88 * s)
+            } else if t < standEnd {
+                let u = clamp01((t - inEnd) / (standEnd - inEnd))
+                pose.newX = meetNew
+                pose.oldX = meetOld
+                // 机敏歪头瞄键盘和旧猫
+                pose.newExpr = SwapCatExpr(headYaw: 0.86, bodyYaw: 0.58, headTilt: 0.11 * sin(u * .pi * 2),
+                                           headPitch: 0.08, eyeGazeX: 0.94, eyeGazeY: 0.15, pupilScale: 1.16)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.88, bodyYaw: -0.52, headTilt: -0.06,
+                                           eyeGazeX: -0.92, earFold: 0.20)
+            } else if t < actEnd {
+                let u = clamp01((t - standEnd) / (actEnd - standEnd))
+                // 0..0.34 一个箭步极速抢占正中，0.34..1.0 在正中得意小弹跳！
+                if u < 0.34 {
+                    let k = easeOut(u / 0.34)
+                    pose.newX = lerp(meetNew, 0, k)
+                    pose.newLiftY = -18 * sin(k * .pi)
+                    pose.newRot = 0.09 * sin(k * .pi)
+                } else {
+                    let k = (u - 0.34) / 0.66
+                    pose.newX = 0
+                    pose.newLiftY = -abs(sin(k * .pi * 2)) * 6.5
+                    pose.newRot = sin(k * .pi * 2) * 0.05
+                }
+                let turnToFront = smooth(clamp01((u - 0.32) / 0.45))
+                pose.newExpr = SwapCatExpr(headYaw: lerp(0.85, 0, turnToFront),
+                                           bodyYaw: lerp(0.55, 0, turnToFront),
+                                           headTilt: 0.08 * sin(u * .pi * 3),
+                                           eyeGazeX: lerp(0.90, 0, turnToFront),
+                                           pupilScale: 1.15)
+                // 旧猫被挤向右侧委屈滑走
+                let pushOut = easeIn(clamp01((u - 0.10) / 0.82))
+                pose.oldX = meetOld + 300 * boost * pushOut
+                pose.oldRot = 0.16 * easeOut(min(1, u * 2))
+                pose.oldAlpha = 1 - smooth((u - 0.52) / 0.48)
+                pose.oldExpr = SwapCatExpr(headYaw: -0.92, bodyYaw: -0.50, headTilt: 0.18,
+                                           headPitch: 0.12, eyeGazeX: -0.95, earFold: 0.68, pupilScale: 1.05)
+                if pose.oldAlpha > 0.15 && u > 0.14 {
+                    pose.comicMarks.append(SwapComicMark(kind: .sweat, pos: CGPoint(x: seatX + pose.oldX - 28, y: 98), scale: 0.95, alpha: pose.oldAlpha))
+                }
+                if u >= 0.08 && u <= 0.42 {
+                    pose.impactCenter = CGPoint(x: seatX + 12, y: 158)
+                    pose.impactProgress = (u - 0.08) / 0.34
+                }
+            } else {
+                let u = easeOut((t - actEnd) / (total - actEnd))
+                pose.newX = 0
+                pose.newLiftY = -3 * sin(u * .pi)
+                pose.oldAlpha = 0
+                pose.newExpr = SwapCatExpr(headTilt: 0.04 * (1 - u))
+            }
         }
+
         return pose
     }
 
@@ -1152,19 +1534,43 @@ enum CatRenderer {
         physics.floatingKeycaps = []
         physics.sparkles = []
 
-        drawSwapCat(in: ctx, physics: physics, skin: swap.fromSkin,
-                    offsetX: pose.oldX, liftY: pose.oldLiftY,
-                    scale: pose.oldScale, alpha: pose.oldAlpha,
-                    eyeTheme: swap.fromEyeTheme, keyboardTheme: keyboardTheme,
-                    whiteOutline: whiteOutline, flipped: flipped,
-                    overrideSkinIris: swap.fromOverrideSkinIris)
+        if pose.newOnTop {
+            drawSwapCat(in: ctx, physics: physics, skin: swap.fromSkin,
+                        offsetX: pose.oldX, liftY: pose.oldLiftY,
+                        scaleX: pose.oldScaleX, scaleY: pose.oldScaleY, rotation: pose.oldRot,
+                        alpha: pose.oldAlpha, expr: pose.oldExpr,
+                        eyeTheme: swap.fromEyeTheme, keyboardTheme: keyboardTheme,
+                        whiteOutline: whiteOutline, flipped: flipped,
+                        overrideSkinIris: swap.fromOverrideSkinIris)
+            drawSwapCat(in: ctx, physics: physics, skin: newSkin,
+                        offsetX: pose.newX, liftY: pose.newLiftY,
+                        scaleX: pose.newScaleX, scaleY: pose.newScaleY, rotation: pose.newRot,
+                        alpha: pose.newAlpha, expr: pose.newExpr,
+                        eyeTheme: eyeTheme, keyboardTheme: keyboardTheme,
+                        whiteOutline: whiteOutline, flipped: flipped,
+                        overrideSkinIris: overrideSkinIris)
+        } else {
+            drawSwapCat(in: ctx, physics: physics, skin: newSkin,
+                        offsetX: pose.newX, liftY: pose.newLiftY,
+                        scaleX: pose.newScaleX, scaleY: pose.newScaleY, rotation: pose.newRot,
+                        alpha: pose.newAlpha, expr: pose.newExpr,
+                        eyeTheme: eyeTheme, keyboardTheme: keyboardTheme,
+                        whiteOutline: whiteOutline, flipped: flipped,
+                        overrideSkinIris: overrideSkinIris)
+            drawSwapCat(in: ctx, physics: physics, skin: swap.fromSkin,
+                        offsetX: pose.oldX, liftY: pose.oldLiftY,
+                        scaleX: pose.oldScaleX, scaleY: pose.oldScaleY, rotation: pose.oldRot,
+                        alpha: pose.oldAlpha, expr: pose.oldExpr,
+                        eyeTheme: swap.fromEyeTheme, keyboardTheme: keyboardTheme,
+                        whiteOutline: whiteOutline, flipped: flipped,
+                        overrideSkinIris: swap.fromOverrideSkinIris)
+        }
 
-        drawSwapCat(in: ctx, physics: physics, skin: newSkin,
-                    offsetX: pose.newX, liftY: pose.newLiftY,
-                    scale: pose.newScale, alpha: 1,
-                    eyeTheme: eyeTheme, keyboardTheme: keyboardTheme,
-                    whiteOutline: whiteOutline, flipped: flipped,
-                    overrideSkinIris: overrideSkinIris)
+        // 漫画符号（💢 ⚡ ❗ 💦）与撞击小星花
+        drawSwapComicEffects(in: ctx, pose: pose, boosted: swap.wasBoostedByUser)
+
+        // 戏精迷你台词气泡（带严格画布安全区 clamp + 双气泡防重叠 + flipped 正向文字）
+        drawSwapSpeechBubbles(in: ctx, swap: swap, pose: pose, flipped: flipped)
 
         physics.floatingKeycaps = badges
         physics.sparkles = sparkles
@@ -1174,16 +1580,72 @@ enum CatRenderer {
 
     private static func drawSwapCat(in ctx: CGContext, physics: CatPhysics, skin: SkinSpec,
                                     offsetX: CGFloat, liftY: CGFloat,
-                                    scale: CGFloat, alpha: CGFloat,
+                                    scaleX: CGFloat, scaleY: CGFloat, rotation: CGFloat,
+                                    alpha: CGFloat, expr: SwapCatExpr,
                                     eyeTheme: EyeColorTheme, keyboardTheme: KeyboardTheme,
                                     whiteOutline: Bool, flipped: Bool, overrideSkinIris: Bool) {
         guard alpha > 0.02 else { return }
+
+        // 临时覆写每只猫独立的 2.5D 朝向、眼神、耳朵、怒气与挥爪，绘制完毕精准还原
+        let savedBodyShiftX = physics.bodyShiftX.value
+        let savedHeadYaw = physics.headYaw.value
+        let savedBodyYaw = physics.bodyYaw.value
+        let savedHeadTilt = physics.headTilt.value
+        let savedHeadPitch = physics.headPitch.value
+        let savedEyeGazeX = physics.eyeGaze.x.value
+        let savedEyeGazeY = physics.eyeGaze.y.value
+        let savedEarFold = physics.earFold.value
+        let savedAnger = physics.angerIntensity.value
+        let savedPupil = physics.pupilScale.value
+        let savedLeftPawX = physics.leftPaw.x.value
+        let savedLeftPawY = physics.leftPaw.y.value
+        let savedRightPawX = physics.rightPaw.x.value
+        let savedRightPawY = physics.rightPaw.y.value
+
+        physics.bodyShiftX.value = 0
+        physics.headYaw.value = expr.headYaw
+        physics.bodyYaw.value = expr.bodyYaw
+        physics.headTilt.value = expr.headTilt
+        physics.headPitch.value = expr.headPitch
+        physics.eyeGaze.x.value = expr.eyeGazeX
+        physics.eyeGaze.y.value = expr.eyeGazeY
+        physics.earFold.value = expr.earFold
+        physics.angerIntensity.value = expr.anger
+        physics.pupilScale.value = expr.pupilScale
+        if expr.leftPawOffset != .zero {
+            physics.leftPaw.x.value = CatPhysics.leftPawRest.x + expr.leftPawOffset.x
+            physics.leftPaw.y.value = CatPhysics.leftPawRest.y + expr.leftPawOffset.y
+        }
+        if expr.rightPawOffset != .zero {
+            physics.rightPaw.x.value = CatPhysics.rightPawRest.x + expr.rightPawOffset.x
+            physics.rightPaw.y.value = CatPhysics.rightPawRest.y + expr.rightPawOffset.y
+        }
+        defer {
+            physics.bodyShiftX.value = savedBodyShiftX
+            physics.headYaw.value = savedHeadYaw
+            physics.bodyYaw.value = savedBodyYaw
+            physics.headTilt.value = savedHeadTilt
+            physics.headPitch.value = savedHeadPitch
+            physics.eyeGaze.x.value = savedEyeGazeX
+            physics.eyeGaze.y.value = savedEyeGazeY
+            physics.earFold.value = savedEarFold
+            physics.angerIntensity.value = savedAnger
+            physics.pupilScale.value = savedPupil
+            physics.leftPaw.x.value = savedLeftPawX
+            physics.leftPaw.y.value = savedLeftPawY
+            physics.rightPaw.x.value = savedRightPawX
+            physics.rightPaw.y.value = savedRightPawY
+        }
+
         ctx.saveGState()
         ctx.translateBy(x: offsetX, y: liftY)
-        if abs(scale - 1) > 0.001 {
-            let anchor = CatPhysics.seatAnchor
+        let anchor = CatPhysics.seatAnchor
+        if abs(rotation) > 0.001 || abs(scaleX - 1) > 0.001 || abs(scaleY - 1) > 0.001 {
             ctx.translateBy(x: anchor.x, y: anchor.y)
-            ctx.scaleBy(x: scale, y: scale)
+            if abs(rotation) > 0.001 { ctx.rotate(by: rotation) }
+            if abs(scaleX - 1) > 0.001 || abs(scaleY - 1) > 0.001 {
+                ctx.scaleBy(x: scaleX, y: scaleY)
+            }
             ctx.translateBy(x: -anchor.x, y: -anchor.y)
         }
         let useLayer = alpha < 0.999
@@ -1195,10 +1657,298 @@ enum CatRenderer {
                                   eyeTheme: eyeTheme, keyboardTheme: keyboardTheme,
                                   whiteOutline: whiteOutline,
                                   flipped: flipped,
-                                  overrideSkinIris: overrideSkinIris)
+                                  overrideSkinIris: overrideSkinIris,
+                                  isSwapPass: true)
         if useLayer {
             ctx.endTransparencyLayer()
         }
+        ctx.restoreGState()
+    }
+
+    // MARK: - 换班小剧场：漫画符号与撞击星花
+
+    private static func drawSwapComicEffects(in ctx: CGContext, pose: SkinSwapPose, boosted: Bool) {
+        let maxW = CatPhysics.canvasSize.width
+        let maxH = CatPhysics.canvasSize.height
+
+        for mark in pose.comicMarks where mark.alpha > 0.02 {
+            let cx = max(14, min(maxW - 14, mark.pos.x))
+            let cy = max(14, min(maxH - 14, mark.pos.y))
+            ctx.saveGState()
+            ctx.setAlpha(mark.alpha)
+            ctx.translateBy(x: cx, y: cy)
+            ctx.scaleBy(x: mark.scale, y: mark.scale)
+
+            switch mark.kind {
+            case .angerVein:
+                // 💢 白色底边 + 红色十字青筋（黑白桌面皆清晰）
+                let d: CGFloat = 2.6, r: CGFloat = 6.8
+                let path = CGMutablePath()
+                for (sx, sy): (CGFloat, CGFloat) in [(-1,-1), (1,-1), (-1,1), (1,1)] {
+                    path.move(to: CGPoint(x: sx * r, y: sy * d))
+                    path.addQuadCurve(to: CGPoint(x: sx * d, y: sy * r), control: CGPoint(x: sx * d, y: sy * d))
+                }
+                ctx.setLineCap(.round)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor)
+                ctx.setLineWidth(4.2)
+                ctx.addPath(path)
+                ctx.strokePath()
+                ctx.setStrokeColor(NSColor(calibratedRed: 0.95, green: 0.18, blue: 0.25, alpha: 1).cgColor)
+                ctx.setLineWidth(2.2)
+                ctx.addPath(path)
+                ctx.strokePath()
+
+            case .lightning:
+                // ⚡ 金色锯齿闪电 + 深色描边
+                let bolt = CGMutablePath()
+                bolt.move(to: CGPoint(x: 2, y: -11))
+                bolt.addLine(to: CGPoint(x: -5, y: -1))
+                bolt.addLine(to: CGPoint(x: 0.5, y: -1))
+                bolt.addLine(to: CGPoint(x: -2.5, y: 11))
+                bolt.addLine(to: CGPoint(x: 5.5, y: 0.5))
+                bolt.addLine(to: CGPoint(x: 0, y: 0.5))
+                bolt.closeSubpath()
+                ctx.setFillColor(NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.18, alpha: 1).cgColor)
+                ctx.setStrokeColor(NSColor(calibratedRed: 0.22, green: 0.14, blue: 0.05, alpha: 0.92).cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.setLineJoin(.round)
+                ctx.addPath(bolt)
+                ctx.drawPath(using: .fillStroke)
+
+            case .exclaim:
+                // ❗ 红色粗感叹号 + 白色外描边
+                let bar = CGMutablePath()
+                bar.move(to: CGPoint(x: -3.2, y: -11))
+                bar.addLine(to: CGPoint(x: 3.2, y: -11))
+                bar.addLine(to: CGPoint(x: 1.9, y: 1.5))
+                bar.addLine(to: CGPoint(x: -1.9, y: 1.5))
+                bar.closeSubpath()
+                let dot = CGRect(x: -2.5, y: 4.5, width: 5.0, height: 5.0)
+                ctx.setLineJoin(.round)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+                ctx.setLineWidth(3.2)
+                ctx.addPath(bar)
+                ctx.strokePath()
+                ctx.strokeEllipse(in: dot)
+                ctx.setFillColor(NSColor(calibratedRed: 0.96, green: 0.18, blue: 0.22, alpha: 1).cgColor)
+                ctx.addPath(bar)
+                ctx.fillPath()
+                ctx.fillEllipse(in: dot)
+
+            case .sweat:
+                // 💦 浅蓝双水滴 + 白色高光 + 深蓝灰描边
+                for (dx, dy, s): (CGFloat, CGFloat, CGFloat) in [(0, 0, 1.0), (-8, 6, 0.72)] {
+                    ctx.saveGState()
+                    ctx.translateBy(x: dx, y: dy)
+                    ctx.scaleBy(x: s, y: s)
+                    let drop = CGMutablePath()
+                    drop.move(to: CGPoint(x: 0, y: -7.5))
+                    drop.addCurve(to: CGPoint(x: 4.6, y: 2.2),
+                                  control1: CGPoint(x: 2.8, y: -3.5),
+                                  control2: CGPoint(x: 5.0, y: -0.2))
+                    drop.addCurve(to: CGPoint(x: -4.6, y: 2.2),
+                                  control1: CGPoint(x: 4.0, y: 6.5),
+                                  control2: CGPoint(x: -4.0, y: 6.5))
+                    drop.addCurve(to: CGPoint(x: 0, y: -7.5),
+                                  control1: CGPoint(x: -5.0, y: -0.2),
+                                  control2: CGPoint(x: -2.8, y: -3.5))
+                    drop.closeSubpath()
+                    ctx.setFillColor(NSColor(calibratedRed: 0.42, green: 0.80, blue: 1.0, alpha: 0.96).cgColor)
+                    ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.34, blue: 0.56, alpha: 0.90).cgColor)
+                    ctx.setLineWidth(1.3)
+                    ctx.addPath(drop)
+                    ctx.drawPath(using: .fillStroke)
+                    ctx.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
+                    ctx.fillEllipse(in: CGRect(x: -2.0, y: -1.0, width: 1.8, height: 3.2))
+                    ctx.restoreGState()
+                }
+            }
+            ctx.restoreGState()
+        }
+
+        // 出招撞击小星花（3~5 颗，拉偏架增至 7 颗金色爆发！）
+        if pose.impactProgress >= 0 && pose.impactProgress <= 1 {
+            let p = pose.impactProgress
+            let alpha = sin(min(1, p) * .pi)
+            if alpha > 0.02 {
+                let count = boosted ? 7 : 5
+                let baseRadius: CGFloat = (10 + p * 26) * (boosted ? 1.2 : 1.0)
+                let cx = max(16, min(maxW - 16, pose.impactCenter.x))
+                let cy = max(16, min(maxH - 16, pose.impactCenter.y))
+                ctx.saveGState()
+                ctx.setAlpha(alpha)
+                for i in 0..<count {
+                    let ang = CGFloat(i) * (.pi * 2.0 / CGFloat(count)) + 0.35
+                    let dist = baseRadius * (i % 2 == 0 ? 1.0 : 0.76)
+                    let sx = max(10, min(maxW - 10, cx + cos(ang) * dist))
+                    let sy = max(10, min(maxH - 10, cy + sin(ang) * dist))
+                    let r: CGFloat = (i % 2 == 0 ? 5.6 : 4.2) * (1.15 - p * 0.45) * (boosted ? 1.18 : 1.0)
+                    ctx.saveGState()
+                    ctx.translateBy(x: sx, y: sy)
+                    ctx.rotate(by: p * 1.4 + CGFloat(i))
+                    let star = CGMutablePath()
+                    for k in 0..<8 {
+                        let rad = (k % 2 == 0) ? r : r * 0.38
+                        let a = CGFloat(k) * .pi * 0.25
+                        let pt = CGPoint(x: cos(a) * rad, y: sin(a) * rad)
+                        if k == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+                    }
+                    star.closeSubpath()
+                    let fillCol: NSColor = (i % 2 == 0)
+                        ? NSColor(calibratedRed: 1.0, green: 0.85, blue: 0.20, alpha: 1)
+                        : (boosted ? NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.16, alpha: 1)
+                                   : NSColor(calibratedRed: 1.0, green: 0.98, blue: 0.90, alpha: 1))
+                    ctx.setFillColor(fillCol.cgColor)
+                    ctx.setStrokeColor(NSColor(calibratedRed: 0.18, green: 0.14, blue: 0.10, alpha: 0.82).cgColor)
+                    ctx.setLineWidth(1.0)
+                    ctx.addPath(star)
+                    ctx.drawPath(using: .fillStroke)
+                    ctx.restoreGState()
+                }
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    // MARK: - 换班小剧场：戏精迷你台词气泡（高对比 + 严格画布安全区 Clamp）
+
+    private static func measureSwapBubble(text: String) -> (attr: NSAttributedString, size: CGSize, boxSize: CGSize) {
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.15, alpha: 1.0)
+        ]
+        let attr = NSAttributedString(string: text, attributes: attrs)
+        let strSize = attr.size()
+        let w = max(36, ceil(strSize.width) + 16)
+        let h = max(22, ceil(strSize.height) + 8)
+        return (attr, strSize, CGSize(width: w, height: h))
+    }
+
+    private static func drawSwapSpeechBubbles(in ctx: CGContext, swap: CatPhysics.SkinSwapState,
+                                              pose: SkinSwapPose, flipped: Bool) {
+        let t = swap.elapsed
+        let lines = swap.style.dialogue(variant: swap.lineVariant)
+        let newText = (swap.wasBoostedByUser && t >= CatPhysics.skinSwapStandoffEnd)
+            ? SkinSwapStyle.boostedNewLine(variant: swap.lineVariant)
+            : lines.newLine
+        let oldText = lines.oldLine
+
+        // 气泡淡入淡出曲线
+        func bubbleAlpha(start: CGFloat, end: CGFloat) -> CGFloat {
+            guard t >= start && t <= end else { return 0 }
+            let fadeIn = min(1, (t - start) / 0.14)
+            let fadeOut = min(1, (end - t) / 0.18)
+            return min(fadeIn, fadeOut)
+        }
+
+        let newAlpha = bubbleAlpha(start: 0.44, end: 2.34)
+        let oldAlpha = min(pose.oldAlpha, bubbleAlpha(start: 0.70, end: 2.24))
+
+        let seatX = CatPhysics.seatAnchor.x
+        let safeMinX: CGFloat = 8
+        let safeMaxX: CGFloat = CatPhysics.canvasSize.width - 8
+        let safeMinY: CGFloat = 8
+        let safeMaxY: CGFloat = CatPhysics.canvasSize.height - 34
+
+        func clampedRect(anchorX: CGFloat, headTopY: CGFloat, box: CGSize) -> CGRect {
+            let x = max(safeMinX, min(safeMaxX - box.width, anchorX - box.width * 0.5))
+            let y = max(safeMinY, min(safeMaxY - box.height, headTopY - box.height - 10))
+            return CGRect(x: x, y: y, width: box.width, height: box.height)
+        }
+
+        let newM = measureSwapBubble(text: newText)
+        let oldM = measureSwapBubble(text: oldText)
+        let newTargetX = seatX + pose.newX
+        let oldTargetX = seatX + pose.oldX
+        var newRect = clampedRect(anchorX: newTargetX - 8, headTopY: max(42, 74 + pose.newLiftY), box: newM.boxSize)
+        var oldRect = clampedRect(anchorX: oldTargetX + 8, headTopY: max(42, 74 + pose.oldLiftY), box: oldM.boxSize)
+
+        // 双气泡同时可见时防重叠分离，并再次严格 clamp 到安全区
+        if newAlpha > 0.02 && oldAlpha > 0.02 {
+            let gap: CGFloat = 6
+            if newRect.maxX + gap > oldRect.minX {
+                let overlap = (newRect.maxX + gap) - oldRect.minX
+                newRect.origin.x = max(safeMinX, newRect.origin.x - overlap * 0.55)
+                oldRect.origin.x = min(safeMaxX - oldRect.width, oldRect.origin.x + overlap * 0.55)
+                if newRect.maxX + gap > oldRect.minX {
+                    oldRect.origin.y = min(safeMaxY - oldRect.height, max(safeMinY, newRect.maxY + 4))
+                }
+            }
+        }
+
+        if oldAlpha > 0.02 {
+            drawSingleSwapBubble(in: ctx, rect: oldRect, tailTargetX: oldTargetX,
+                                 attr: oldM.attr, strSize: oldM.size,
+                                 alpha: oldAlpha, highlightBoost: false, flipped: flipped)
+        }
+        if newAlpha > 0.02 {
+            let isBoostedActive = swap.wasBoostedByUser && t >= CatPhysics.skinSwapStandoffEnd
+            drawSingleSwapBubble(in: ctx, rect: newRect, tailTargetX: newTargetX,
+                                 attr: newM.attr, strSize: newM.size,
+                                 alpha: newAlpha, highlightBoost: isBoostedActive, flipped: flipped)
+        }
+    }
+
+    private static func drawSingleSwapBubble(in ctx: CGContext, rect: CGRect, tailTargetX: CGFloat,
+                                             attr: NSAttributedString, strSize: CGSize,
+                                             alpha: CGFloat, highlightBoost: Bool, flipped: Bool) {
+        let tailBaseX = max(rect.minX + 10, min(rect.maxX - 10, tailTargetX))
+        let tailTipX = max(rect.minX + 6, min(rect.maxX - 6, tailTargetX))
+        let tailTipY = min(CatPhysics.canvasSize.height - 8, rect.maxY + 6.5)
+
+        let r: CGFloat = min(9.5, rect.height * 0.45)
+        let bubble = CGMutablePath()
+        bubble.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        bubble.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        bubble.addArc(center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r, startAngle: -.pi * 0.5, endAngle: 0, clockwise: false)
+        bubble.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        bubble.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: 0, endAngle: .pi * 0.5, clockwise: false)
+        bubble.addLine(to: CGPoint(x: min(rect.maxX - r, tailBaseX + 4.5), y: rect.maxY))
+        bubble.addLine(to: CGPoint(x: tailTipX, y: tailTipY))
+        bubble.addLine(to: CGPoint(x: max(rect.minX + r, tailBaseX - 4.5), y: rect.maxY))
+        bubble.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        bubble.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .pi * 0.5, endAngle: .pi, clockwise: false)
+        bubble.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        bubble.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r, startAngle: .pi, endAngle: .pi * 1.5, clockwise: false)
+        bubble.closeSubpath()
+
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+
+        // 柔和投影（浅色桌面下边界清晰，深色桌面下白底自带高对比）
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3.5,
+                      color: NSColor(calibratedRed: 0, green: 0, blue: 0, alpha: 0.24).cgColor)
+        let fillCol = highlightBoost
+            ? NSColor(calibratedRed: 1.0, green: 0.96, blue: 0.82, alpha: 0.98)
+            : NSColor(calibratedRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
+        ctx.setFillColor(fillCol.cgColor)
+        ctx.addPath(bubble)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        let strokeCol = highlightBoost
+            ? NSColor(calibratedRed: 0.92, green: 0.52, blue: 0.08, alpha: 0.96)
+            : NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.16, alpha: 0.88)
+        ctx.setStrokeColor(strokeCol.cgColor)
+        ctx.setLineWidth(highlightBoost ? 1.8 : 1.45)
+        ctx.setLineJoin(.round)
+        ctx.addPath(bubble)
+        ctx.strokePath()
+
+        // 居中文字（若全局 flipped == true，局部水平翻转回正向避免反字！）
+        let midX = rect.midX
+        let midY = rect.midY
+        ctx.saveGState()
+        ctx.translateBy(x: midX, y: midY)
+        if flipped { ctx.scaleBy(x: -1, y: 1) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        attr.draw(at: CGPoint(x: -strSize.width * 0.5, y: -strSize.height * 0.5 - 0.5))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+
         ctx.restoreGState()
     }
 
@@ -1416,15 +2166,137 @@ enum CatRenderer {
         )
     }
 
-    /// 3/4 cylindrical perspective wrap for body coat marks when the torso turns in place (bodyYaw).
-    private static func cylindricalBodyX(_ lx: CGFloat, bodyYaw: CGFloat) -> CGFloat {
-        guard abs(bodyYaw) > 0.001 else { return lx }
-        let r: CGFloat = 54.0
-        let clamped = max(-r, min(r, lx))
-        let z = sqrt(max(0.0, r * r - clamped * clamped))
-        let a = bodyYaw * 0.52
-        return lx + (clamped * (cos(a) - 1.0) + z * sin(a))
+    #if PREVIEW_HARNESS
+    /// 离线校验开关：true = 复现改造前的旧几何（不补偿宽度、肩点不跟侧身映射），
+    /// 用于在同一套渲染管线下做改动前后 A/B 对比。正式 App 不含此代码。
+    static var previewLegacyGeometry = false
+    #endif
+
+    #if PREVIEW_HARNESS
+    /// 离线校验：只画键盘 + 鼠标（不画猫），透明底，用于导出「统一道具层」。
+    static func previewDrawProps(in ctx: CGContext, physics: CatPhysics) {
+        let kbSkin = CatSettings.shared.activeKeyboardSkin
+        drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
+        drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: CatSettings.shared.eyeTheme,
+                     showLegends: true, flipped: false, marquee: false)
     }
+
+    /// 离线校验：只画猫本体（不画键盘/鼠标），方便对躯干轮廓做像素级测量。
+    static func previewDrawCatOnly(in ctx: CGContext, physics: CatPhysics, skin: SkinSpec) {
+        drawStandardCatAndEffects(in: ctx, physics: physics, skin: skin,
+                                  eyeTheme: CatSettings.shared.eyeTheme,
+                                  keyboardTheme: CatSettings.shared.keyboardTheme,
+                                  whiteOutline: false, flipped: false,
+                                  overrideSkinIris: CatSettings.shared.overrideSkinIris)
+    }
+    #endif
+
+    /// 躯干轮廓本身不做侧身压缩（轮廓走 drawUnifiedSilhouette 的 B()），
+    /// 所以躯干上的花色斑块也不做侧身位移：一旦位移，斑块会相对轮廓滑走
+    /// （黑斑吃掉奶白肚子、橙斑整个滑出体外被裁掉）——这就是「肚子小了」。
+    private static func cylindricalBodyX(_ lx: CGFloat, bodyYaw: CGFloat) -> CGFloat {
+        #if PREVIEW_HARNESS
+        if previewLegacyGeometry {
+            guard abs(bodyYaw) > 0.001 else { return lx }
+            let r: CGFloat = 54.0
+            let clamped = max(-r, min(r, lx))
+            let z = sqrt(max(0.0, r * r - clamped * clamped))
+            let a = bodyYaw * 0.52
+            return lx + (clamped * (cos(a) - 1.0) + z * sin(a))
+        }
+        #endif
+        return lx
+    }
+
+    /// 肩点世界坐标。抽成静态函数以便离线渲染校验台复用同一套数学。
+    private static func shoulderPoint(
+        physics: CatPhysics, skin: SkinSpec, seatX: CGFloat, seatY: CGFloat,
+        localX: CGFloat, shoulderDepth: CGFloat, faceBottom: CGFloat,
+        armRY: CGFloat, lieS: CGFloat
+    ) -> CGPoint {
+        let bw = skin.shape.bodyWidth
+        let sy = physics.bodySquash.value * (1.0 - lieS * KuroRig.lieSquash)
+        let sx = (1.0 + (1.0 - physics.bodySquash.value) * KuroRig.squashWiden) * (1.0 + lieS * KuroRig.lieWiden)
+        let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
+        // 躯干轮廓本身不做侧身压缩（轮廓走 drawUnifiedSilhouette 的 B()），
+        // 肩点也不做侧身映射，否则肩点会相对轮廓漂移；两侧一致性靠躯干倾斜本身。
+        let rx = localX * sx
+        let off = spineOffset(rx: rx, ry: -shoulderDepth * sy, c: c, s: s)
+        return CGPoint(x: seatX + off.x,
+                       y: max(seatY + off.y, faceBottom - max(0, -armRY) * 0.6))
+    }
+
+    #if PREVIEW_HARNESS
+    /// 离线校验：把当前姿态的关键几何量算成可比较的数字。
+    /// torsoWidth/Height 是躯干轮廓包围盒（画出来的肚子有多大）；
+    /// shoulderInsetL/R 是肩点相对躯干左右轮廓的内缩量（负=肩点跑到体外）；
+    /// pawGap 是双爪中心间距；pawToMouse 是够鼠标那只爪尖与鼠标中心的落点误差。
+    static func previewPoseMetrics(physics: CatPhysics, skin: SkinSpec) -> [String: Any] {
+        let lie = max(0, min(1, physics.lieIntensity.value))
+        let lieS = lie * lie * (3.0 - 2.0 * lie)
+        let bd = build(skin)
+        let bw = skin.shape.bodyWidth
+        let armSp = skin.shape.armSpacing
+        let armRY = skin.shape.armRootY
+        let approved = !skin.colorpoint && skin.palette.belly != nil && skin.palette.belly == skin.palette.legs && !skin.idleLegsTinted && !skin.marks.isEmpty
+        let shoulderDepth = max(16.0, (approved ? 43.0 : 49.0) - armRY)
+        let seatX = CatPhysics.seatAnchor.x
+        let seatY = CatPhysics.seatAnchor.y
+
+        // 躯干轮廓：body 区域多边形的局部 x 极值经同一套圆柱映射后的世界跨度
+        var lxMin = CGFloat.greatestFiniteMagnitude
+        var lxMax = -CGFloat.greatestFiniteMagnitude
+        var lyMin = CGFloat.greatestFiniteMagnitude
+        var lyMax = -CGFloat.greatestFiniteMagnitude
+        for region in skin.regions where region.space == .body {
+            for p in region.flat {
+                lxMin = min(lxMin, p.x); lxMax = max(lxMax, p.x)
+                lyMin = min(lyMin, p.y); lyMax = max(lyMax, p.y)
+            }
+        }
+        let t = BodyTransform(bodyWidth: bw, bodySquash: physics.bodySquash.value,
+                              lieIntensity: lie, bodyTilt: physics.bodyTilt.value,
+                              bodyYaw: physics.bodyYaw.value)
+        func worldX(_ localX: CGFloat) -> CGFloat {
+            seatX + t.mapRelative(CGPoint(x: localX, y: 0)).x
+        }
+        let torsoLeft = worldX(lxMin)
+        let torsoRight = worldX(lxMax)
+        let torsoWidth = abs(torsoRight - torsoLeft)
+        let torsoHeight = abs(lyMax - lyMin) * abs(t.sy)
+
+        let faceBottom = 126 + bd.headLift + lieS * 60.0 + physics.headOffsetY.value
+            + physics.headPitch.value * 4.8 + physics.breathingOffset * 1.1
+        let shX = bd.shoulderX * bw * armSp
+        let turnL = max(0.0, -physics.bodyYaw.value)
+        let leftShoulder = shoulderPoint(physics: physics, skin: skin, seatX: seatX, seatY: seatY,
+                                         localX: -shX + turnL * 4.0, shoulderDepth: shoulderDepth,
+                                         faceBottom: faceBottom, armRY: armRY, lieS: lieS)
+        let rightShoulder = shoulderPoint(physics: physics, skin: skin, seatX: seatX, seatY: seatY,
+                                          localX: shX - turnL * 6.0, shoulderDepth: shoulderDepth,
+                                          faceBottom: faceBottom, armRY: armRY, lieS: lieS)
+        let leftPaw = physics.leftPaw.point
+        let rightPaw = physics.rightPaw.point
+        let mouseCenter = CGPoint(x: CatPhysics.mouseBaseCenter.x + physics.mouseOffset.point.x,
+                                  y: CatPhysics.mouseBaseCenter.y + physics.mouseOffset.point.y)
+        return [
+            "bodyYaw": physics.bodyYaw.value,
+            "bodyTilt": physics.bodyTilt.value,
+            "torsoWidth": torsoWidth,
+            "torsoHeight": torsoHeight,
+            "torsoAspect": torsoHeight > 0 ? torsoWidth / torsoHeight : 0,
+            "shoulderInsetL": leftShoulder.x - torsoLeft,
+            "shoulderInsetR": torsoRight - rightShoulder.x,
+            "shoulderGap": rightShoulder.x - leftShoulder.x,
+            "pawGap": rightPaw.x - leftPaw.x,
+            "pawToMouse": hypot(leftPaw.x - mouseCenter.x, leftPaw.y - mouseCenter.y),
+            "leftShoulder": leftShoulder,
+            "rightShoulder": rightShoulder,
+            "leftPaw": leftPaw,
+            "rightPaw": rightPaw,
+        ]
+    }
+    #endif
 
     static func headPosition(_ physics: CatPhysics, skin: SkinSpec) -> CGPoint {
         let headLift: CGFloat = build(skin).headLift
@@ -5689,7 +6561,8 @@ enum CatRenderer {
         skin: SkinSpec,
         outlineOnly: Bool = false,
         headCenter: CGPoint? = nil,
-        overlayPass: Bool = false
+        overlayPass: Bool = false,
+        behindPass: Bool = false
     ) {
         // tabletNib is already spring-smoothed: use the same geometric contact for pen and paw,
         // avoiding a second spring lag that would let the barrel slip out of the fingers.
@@ -5722,27 +6595,29 @@ enum CatRenderer {
         let faceClearance: CGFloat = (approved ? 52.0 : 51.0) + tiltChinDrop
         let faceBottom = headBottom + faceClearance
         func shoulder(_ x: CGFloat) -> CGPoint {
-            let sy = physics.bodySquash.value * (1.0 - lieS * KuroRig.lieSquash)
-            let sx = (1.0 + (1.0 - physics.bodySquash.value) * KuroRig.squashWiden) * (1.0 + lieS * KuroRig.lieWiden)
-            let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-            let off = spineOffset(rx: x * sx, ry: -shoulderDepth * sy, c: c, s: s)
-            return CGPoint(x: seatX + off.x,
-                           y: max(seatY + off.y, faceBottom - max(0, -armRY) * 0.6))
+            shoulderPoint(physics: physics, skin: skin, seatX: seatX, seatY: seatY,
+                          localX: x, shoulderDepth: shoulderDepth, faceBottom: faceBottom,
+                          armRY: armRY, lieS: lieS)
         }
         let turnL = max(0.0, -physics.bodyYaw.value)
-        let leftShoulder = shoulder(-shX + turnL * 6.0)
-        let rightShoulder = shoulder(shX - turnL * 11.0)
+        // 肩点始终稳稳落在躯干胸肩自然内侧（绝不推到体外，避免出现“断肢/体外竖柱”）。
+        let leftShoulder = shoulder(-shX + turnL * 4.0)
+        let rightShoulder = shoulder(shX - turnL * 6.0)
         // Align idle sitting forearm root with typing shoulder(±shX) when awake; keep inward/downward tuck during sleep.
         let leftIdleTop = CGPoint(x: leftShoulder.x + lieS * 5.0, y: leftShoulder.y + lieS * 16.0)
         let rightIdleTop = CGPoint(x: rightShoulder.x - lieS * 5.0, y: rightShoulder.y + lieS * 16.0)
         let idleBotX: CGFloat = bd.idleBotX * bw * armSp - lieS * 4.5
-        let rightIdleBotX: CGFloat = idleBotX - turnL * 4.0
+        let rightIdleBotX: CGFloat = idleBotX - turnL * 2.5
         let idleBotY: CGFloat = max(max(leftIdleTop.y, rightIdleTop.y) + 14.0, (seatY + 12.0 + (armLen - 1.0) * 16.0) + lieS * 12.0)
         let idleAlpha: CGFloat = 1.0 - smoothstep(0.48, 0.78, lieS)
         let elbowFlare = (armLen - 1.0) * 18.0
 
         // Unified 2-forepaw solver for plugin privacy-cover / shy-peek (never 4 paws!)
         let coverP = max(0, min(1, physics.pluginFrontPawCoverProgress))
+        // 前肢全部在前景绘制并通过肩部柔和渐变无缝汇入躯干（不再塞进 behindPass 被躯干轮廓硬切）
+        if behindPass {
+            return
+        }
         if coverP > 0.001 && !gamepad {
             if !outlineOnly && !overlayPass { return }
             let t = coverP * coverP * (3.0 - 2.0 * coverP)
@@ -5793,13 +6668,36 @@ enum CatRenderer {
                 drawIdleFrontLeg(in: ctx, top: leftIdleTop, bottom: CGPoint(x: seatX - idleBotX, y: idleBotY), isLeft: true, skin: skin, outlineOnly: outlineOnly)
                 ctx.restoreGState()
             }
-        } else {
-            let armStart = physics.leftPawOnMouse
-                ? CGPoint(x: leftShoulder.x + 2.0, y: leftShoulder.y + 4.0)
-                : leftShoulder
+        } else if physics.leftPawOnMouse && !gamepad {
+            // 鼠标手：从自然左胸肩平滑切线延展，肘部微拱起顺滑搭在鼠标上（无直管感、无肩部截断）
+            let armStart = CGPoint(x: leftShoulder.x - 1.5, y: leftShoulder.y + 5.0)
             let mid = CGPoint(
-                x: (armStart.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) - elbowFlare,
-                y: (armStart.y + lPos.y) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) + elbowFlare * 0.4
+                x: armStart.x * 0.44 + lPos.x * 0.56 - 9.5 - elbowFlare,
+                y: armStart.y * 0.56 + lPos.y * 0.44 - 6.5 + elbowFlare * 0.35
+            )
+            drawLimb(
+                in: ctx,
+                start: armStart,
+                control: mid,
+                end: lPos,
+                startWidth: bd.limbStartW * 1.06,
+                endWidth: bd.limbEndW,
+                outlineOnLeftSide: false,
+                outlineAlpha: 0.74,
+                skin: skin,
+                frontPaw: true,
+                outlineOnly: outlineOnly,
+                pawLift: 0.0
+            )
+        } else {
+            // 左爪敲键 / 抬爪：肩 → 肘（高位时自然下垂并微外展）→ 腕/爪尖（微向下扣指向键盘）
+            let armStart = leftShoulder
+            let leftLift = max(0.0, min(1.0, (CatPhysics.leftPawRest.y - 3.0 - lPos.y) / 44.0))
+            let lowMidY = (armStart.y + lPos.y) * 0.5 - 2.0 + elbowFlare * 0.35
+            let highMidY = max(armStart.y, lPos.y) + 14.0
+            let mid = CGPoint(
+                x: (armStart.x + lPos.x) * 0.5 - (7.0 + leftLift * 11.0 + elbowFlare),
+                y: lowMidY + (highMidY - lowMidY) * leftLift
             )
             drawLimb(
                 in: ctx,
@@ -5809,38 +6707,48 @@ enum CatRenderer {
                 startWidth: bd.limbStartW,
                 endWidth: bd.limbEndW,
                 outlineOnLeftSide: false,
-                outlineAlpha: 0.78,
+                outlineAlpha: 0.76,
                 skin: skin,
                 frontPaw: true,
-                outlineOnly: outlineOnly
+                outlineOnly: outlineOnly,
+                pawLift: leftLift
             )
         }
 
         // Right arm
-        if gamepad ? physics.gamepad.rightLift < 0.055 : (rDist < 6.0 && !physics.rightPawTyping) {
+        if gamepad ? physics.gamepad.rightLift < 0.055 : (rDist < 12.0 && !physics.rightPawTyping) {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
-                drawIdleFrontLeg(in: ctx, top: rightIdleTop, bottom: CGPoint(x: seatX + rightIdleBotX, y: idleBotY), isLeft: false, skin: skin, outlineOnly: outlineOnly)
+                let idleRightX = physics.leftPawOnMouse
+                    ? max(seatX + rightIdleBotX, rPos.x - 1.5)
+                    : (seatX + rightIdleBotX)
+                drawIdleFrontLeg(in: ctx, top: rightIdleTop, bottom: CGPoint(x: idleRightX, y: idleBotY), isLeft: false, skin: skin, outlineOnly: outlineOnly)
                 ctx.restoreGState()
             }
         } else {
+            // 右爪敲键 / 抬爪：肩 → 肘（高位时自然下垂并微外展）→ 腕/爪尖（微向下扣指向键盘）
+            let armStart = rightShoulder
+            let rightLift = max(0.0, min(1.0, (CatPhysics.rightPawRest.y - 3.0 - rPos.y) / 44.0))
+            let lowMidY = (armStart.y + rPos.y) * 0.5 - 2.0 + elbowFlare * 0.35
+            let highMidY = max(armStart.y, rPos.y) + 14.0
             let mid = CGPoint(
-                x: (rightShoulder.x + rPos.x) * 0.5 + 4 + elbowFlare,
-                y: (rightShoulder.y + rPos.y) * 0.5 - 6 + elbowFlare * 0.4
+                x: (armStart.x + rPos.x) * 0.5 + (7.0 + rightLift * 11.0 + elbowFlare),
+                y: lowMidY + (highMidY - lowMidY) * rightLift
             )
             drawLimb(
                 in: ctx,
-                start: rightShoulder,
+                start: armStart,
                 control: mid,
                 end: rPos,
                 startWidth: bd.limbStartW,
                 endWidth: bd.limbEndW,
                 outlineOnLeftSide: true,
-                outlineAlpha: 0.78,
+                outlineAlpha: 0.76,
                 skin: skin,
                 frontPaw: true,
-                outlineOnly: outlineOnly
+                outlineOnly: outlineOnly,
+                pawLift: rightLift
             )
         }
     }
@@ -5855,7 +6763,17 @@ enum CatRenderer {
             drawLimb(in: ctx, start: shoulder, control: elbow, end: paw, startWidth: 19.0, endWidth: 14.0, outlineOnLeftSide: !isLeft, outlineAlpha: 0.78, skin: skin, frontPaw: true, outlineOnly: outlineOnly)
             return
         }
-        if outlineOnly { return }
+        if outlineOnly {
+            guard CatSettings.shared.whiteOutline else { return }
+            ctx.saveGState()
+            ctx.setStrokeColor(blackOutlineColor.cgColor)
+            ctx.setLineWidth(blackOutlineWidth * 2.0)
+            ctx.setLineCap(.round)
+            ctx.addArc(center: CGPoint(x: bottom.x, y: bottom.y - 1.5), radius: 7.4, startAngle: 0.1, endAngle: .pi - 0.1, clockwise: false)
+            ctx.strokePath()
+            ctx.restoreGState()
+            return
+        }
         let pal = skin.palette
         let sign: CGFloat = isLeft ? -1.0 : 1.0
         ctx.saveGState()
@@ -5956,15 +6874,6 @@ enum CatRenderer {
 
             let cuff = CGRect(x: bottom.x - 7.5, y: bottom.y - 13, width: 15, height: 18)
             let cuffPath = CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
-            if CatSettings.shared.whiteOutline {
-                ctx.saveGState()
-                ctx.setStrokeColor(blackOutlineColor.cgColor)
-                ctx.setLineWidth(blackOutlineWidth * 1.8)
-                ctx.setLineCap(.round)
-                ctx.addArc(center: CGPoint(x: bottom.x, y: bottom.y - 1.5), radius: 7.2, startAngle: 0.15, endAngle: .pi - 0.15, clockwise: false)
-                ctx.strokePath()
-                ctx.restoreGState()
-            }
             if let at = armTex {
                 ctx.saveGState()
                 ctx.addPath(legShape)
@@ -6030,10 +6939,11 @@ enum CatRenderer {
         outlineAlpha: CGFloat,
         skin: SkinSpec,
         frontPaw: Bool = false,
-        outlineOnly: Bool = false
+        outlineOnly: Bool = false,
+        pawLift: CGFloat = 0.0
     ) {
         let pal = skin.palette
-        let steps = 14
+        let steps = 16
         var leftEdge: [CGPoint] = []
         var rightEdge: [CGPoint] = []
 
@@ -6044,7 +6954,11 @@ enum CatRenderer {
             let len = max(0.001, hypot(tan.x, tan.y))
             let nx = -tan.y / len
             let ny = tan.x / len
-            let halfW = (startWidth + (endWidth - startWidth) * t) * 0.5
+            // 自然解剖锥度：肩部略宽柔和汇入躯干，中前臂匀称，近腕处微收衔接圆润猫爪
+            let baseW = startWidth + (endWidth - startWidth) * t
+            let shoulderFlare: CGFloat = frontPaw && t < 0.28 ? (1.0 + 0.14 * pow(1.0 - t / 0.28, 2.0)) : 1.0
+            let wristPinch: CGFloat = frontPaw ? (1.0 - 0.05 * sin(min(1.0, max(0.0, (t - 0.55) / 0.45)) * .pi)) : 1.0
+            let halfW = baseW * shoulderFlare * wristPinch * 0.5
             leftEdge.append(CGPoint(x: p.x + nx * halfW, y: p.y + ny * halfW))
             rightEdge.append(CGPoint(x: p.x - nx * halfW, y: p.y - ny * halfW))
         }
@@ -6059,13 +6973,33 @@ enum CatRenderer {
         for pt in leftEdge.reversed() { limbPath.addLine(to: pt) }
         let tangent = quadTangent(start, control, end, t: 0)
         let length = max(0.001, hypot(tangent.x, tangent.y))
+        let tanDir = CGPoint(x: tangent.x / length, y: tangent.y / length)
         limbPath.addQuadCurve(to: rightEdge[0], control: CGPoint(
-            x: start.x - tangent.x/length*startWidth*0.5,
-            y: start.y - tangent.y/length*startWidth*0.5))
+            x: start.x - tanDir.x * startWidth * 0.5,
+            y: start.y - tanDir.y * startWidth * 0.5))
         limbPath.closeSubpath()
 
         let pawR = endWidth * 0.58
-        let pawRect = CGRect(x: end.x - pawR, y: end.y - pawR * 0.85, width: pawR * 2, height: pawR * 1.7)
+        let isLeftArm = frontPaw && !outlineOnLeftSide
+        let liftClamped = frontPaw ? max(0.0, min(1.0, pawLift)) : 0.0
+        // 抬爪时猫爪自然微向下扣（指向键盘），告别竖直平切柱顶感
+        let pawCenter = CGPoint(
+            x: end.x + (isLeftArm ? 1.2 : -1.2) * liftClamped,
+            y: end.y + 2.6 * liftClamped
+        )
+        let pawW = pawR * (2.0 + 0.14 * liftClamped)
+        let pawH = pawR * (1.7 - 0.06 * liftClamped)
+        let pawRect = CGRect(x: pawCenter.x - pawW * 0.5, y: pawCenter.y - pawH * 0.5, width: pawW, height: pawH)
+        let pawAngle: CGFloat = liftClamped > 0.01 ? ((isLeftArm ? 0.36 : -0.36) * liftClamped) : 0.0
+        let pawPath: CGPath = {
+            if abs(pawAngle) < 0.005 {
+                return CGPath(ellipseIn: pawRect, transform: nil)
+            }
+            var tf = CGAffineTransform(translationX: pawCenter.x, y: pawCenter.y)
+                .rotated(by: pawAngle)
+                .translatedBy(x: -pawCenter.x, y: -pawCenter.y)
+            return CGPath(ellipseIn: pawRect, transform: &tf)
+        }()
         let lineColor = pal.outline ?? pal.crease
 
         if outlineOnly {
@@ -6085,7 +7019,12 @@ enum CatRenderer {
                 for idx in 1..<rightEdge.count { ctx.addLine(to: rightEdge[idx]) }
                 ctx.strokePath()
             }
-            ctx.strokeEllipse(in: skin.renderStyle == .dazed ? pawRect.insetBy(dx: -pawR * 0.28, dy: -pawR * 0.46) : pawRect)
+            if skin.renderStyle == .dazed {
+                ctx.strokeEllipse(in: pawRect.insetBy(dx: -pawR * 0.28, dy: -pawR * 0.46))
+            } else {
+                ctx.addPath(pawPath)
+                ctx.strokePath()
+            }
             ctx.restoreGState()
             return
         }
@@ -6107,18 +7046,21 @@ enum CatRenderer {
 
         let srgb = usesSRGB(skin)
         let cs = skinColorSpace(skin)
-        let isLeftArm = frontPaw && !outlineOnLeftSide
         let limbSpace: SkinSpace = frontPaw ? (isLeftArm ? .leftArm : .rightArm) : .hindLeg
         let limbTex = skin.partTexture(limbSpace.rawValue)
         let sideSign: CGFloat = isLeftArm ? 1.0 : -1.0
         let limbPawCol = frontPaw ? pal.paws : (pal.hindPaw ?? pal.paws)
+        func fillPaw() {
+            ctx.addPath(pawPath)
+            ctx.fillPath()
+        }
         func drawSmoothPawOverlay(_ pawColor: SkinColor, from loc0: CGFloat = 0.70, to loc1: CGFloat = 0.86) {
             ctx.saveGState()
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.addPath(limbPath)
             ctx.fillPath()
-            ctx.fillEllipse(in: pawRect)
+            fillPaw()
             ctx.setBlendMode(.sourceIn)
             let cuffCols = [sc(pawColor, 0.0, skin).cgColor, sc(pawColor, skin).cgColor] as CFArray
             if let cuffGrad = CGGradient(colorsSpace: cs, colors: cuffCols, locations: [loc0, loc1]) {
@@ -6130,7 +7072,7 @@ enum CatRenderer {
         func drawClippedLimbPartTexture(_ lt: SkinPartTexture) {
             let unionPath = CGMutablePath()
             unionPath.addPath(limbPath)
-            unionPath.addEllipse(in: pawRect)
+            unionPath.addPath(pawPath)
             ctx.saveGState()
             ctx.addPath(unionPath)
             ctx.clip()
@@ -6176,10 +7118,10 @@ enum CatRenderer {
                 if limbPawCol == point {
                     // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
                     ctx.setFillColor(sc(limbPawCol, skin).cgColor)
-                    ctx.fillEllipse(in: pawRect)
+                    fillPaw()
                 } else {
                     ctx.setFillColor(sc(point, skin).cgColor)
-                    ctx.fillEllipse(in: pawRect)
+                    fillPaw()
                     drawSmoothPawOverlay(limbPawCol)
                 }
             }
@@ -6203,7 +7145,8 @@ enum CatRenderer {
             let limbBaseCol = frontPaw ? pal.legs : (pal.hindLeg ?? pal.legs)
             let limbGrad = skin.partGradients[limbSpace.rawValue]
             let hasCustomLimbArt = limbTex != nil || skin.hasPartArt(limbSpace)
-            let fadeShoulder = hasCustomLimbArt || (frontPaw && pal.belly != nil && pal.belly != limbBaseCol)
+            // 所有双色/花纹/带白肚皮的前肢统一开启肩部柔和渐变融合，消灭肩根大白帽与花纹硬断层
+            let fadeShoulder = hasCustomLimbArt || (frontPaw && (pal.belly != nil || pal.body != limbBaseCol || !skin.marks.isEmpty))
             ctx.setFillColor(sc(limbBaseCol, skin).cgColor)
             ctx.addPath(limbPath)
             if let limbGrad {
@@ -6211,13 +7154,15 @@ enum CatRenderer {
                 drawClampedPartGradient(in: ctx, limbGrad, start: start, end: end, srgb: srgb)
                 ctx.restoreGState()
             } else if fadeShoulder {
-                // Fade in transparently from t = 0 so the shoulder cap (t < 0) melts into the painted torso
-                // without stamping an opaque base/belly cap over custom dark coats or arm art.
+                // 沿着肩部初始切线方向做透明→实色平滑过渡：
+                // 即使高位抬爪手臂大角度弯曲，肘部与前臂也始终 100% 实色，绝不穿帮！
                 ctx.saveGState(); ctx.clip()
-                let fadeEnd: CGFloat = hasCustomLimbArt ? 0.16 : 0.22
+                let fadeLen: CGFloat = hasCustomLimbArt ? max(9.0, startWidth * 0.65) : max(10.0, startWidth * 0.68)
+                let fadeStart = CGPoint(x: start.x - tanDir.x * 2.0, y: start.y - tanDir.y * 2.0)
+                let fadeEnd = CGPoint(x: start.x + tanDir.x * fadeLen, y: start.y + tanDir.y * fadeLen)
                 let colors = [sc(limbBaseCol, 0.0, skin).cgColor, sc(limbBaseCol, skin).cgColor] as CFArray
-                if let gradient = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, fadeEnd]) {
-                    ctx.drawLinearGradient(gradient, start: start, end: end,
+                if let gradient = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 1.0]) {
+                    ctx.drawLinearGradient(gradient, start: fadeStart, end: fadeEnd,
                                            options: [.drawsAfterEndLocation])
                 }
                 ctx.restoreGState()
@@ -6242,41 +7187,64 @@ enum CatRenderer {
             }
             if let lt = limbTex {
                 ctx.setFillColor(sc(limbPawCol, skin).cgColor)
-                ctx.fillEllipse(in: pawRect)
+                fillPaw()
                 drawClippedLimbPartTexture(lt)
             } else if let limbGrad {
                 ctx.setFillColor(sc(limbGrad.to, skin).cgColor)
-                ctx.fillEllipse(in: pawRect)
+                fillPaw()
                 if limbPawCol != limbGrad.to {
                     drawSmoothPawOverlay(limbPawCol)
                 }
             } else if limbPawCol == limbBaseCol {
                 ctx.setFillColor(sc(limbPawCol, skin).cgColor)
-                ctx.fillEllipse(in: pawRect)
+                fillPaw()
             } else {
                 ctx.setFillColor(sc(limbBaseCol, skin).cgColor)
-                ctx.fillEllipse(in: pawRect)
+                fillPaw()
                 drawSmoothPawOverlay(limbPawCol)
             }
         }
 
-        // Crisp separation stroke along upper-to-mid arm where it crosses the torso
+        // Crisp separation stroke along upper-to-mid arm where it crosses the torso (starts after shoulder blend)
         let highlightEdge = outlineOnLeftSide ? leftEdge : rightEdge
-        if highlightEdge.count > 6 {
+        if highlightEdge.count > 7 {
             let strokeColor = skin.colorpoint
-                ? sc(lineColor, outlineAlpha * 0.78, skin)
-                : sc(pal.crease, outlineAlpha * 0.9, skin)
+                ? sc(lineColor, outlineAlpha * 0.72, skin)
+                : sc(pal.crease, outlineAlpha * (isClassicBlackRim(skin) ? 0.85 : 0.62), skin)
             ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(1.35)
+            ctx.setLineWidth(1.3)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
-            let startIdx = 2
-            let endIdx = Int(CGFloat(highlightEdge.count - 1) * 0.68)
-            ctx.move(to: highlightEdge[startIdx])
-            for idx in (startIdx + 1)...endIdx {
-                ctx.addLine(to: highlightEdge[idx])
+            let startIdx = 4
+            let endIdx = Int(CGFloat(highlightEdge.count - 1) * 0.76)
+            if endIdx > startIdx {
+                ctx.move(to: highlightEdge[startIdx])
+                for idx in (startIdx + 1)...endIdx {
+                    ctx.addLine(to: highlightEdge[idx])
+                }
+                ctx.strokePath()
             }
-            ctx.strokePath()
+        }
+        // 高位抬爪时给前臂下/外缘补柔和折痕线，避免浅色猫白爪叠在白肚皮上融成一片
+        if frontPaw && liftClamped > 0.12 && !skin.colorpoint {
+            let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
+            if outerEdge.count > 8 {
+                let liftAlpha = min(1.0, (liftClamped - 0.12) / 0.55)
+                let creaseCol = isClassicBlackRim(skin)
+                    ? classicBlackCreaseColor.withAlphaComponent(0.65 * liftAlpha)
+                    : sc(pal.crease, 0.52 * liftAlpha, skin)
+                ctx.setStrokeColor(creaseCol.cgColor)
+                ctx.setLineWidth(1.25)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                let sIdx = 5
+                let eIdx = outerEdge.count - 1
+                ctx.move(to: outerEdge[sIdx])
+                for idx in (sIdx + 1)...eIdx {
+                    ctx.addLine(to: outerEdge[idx])
+                }
+                ctx.strokePath()
+            }
         }
         ctx.restoreGState()
     }
@@ -6388,6 +7356,24 @@ enum CatRenderer {
                     zStr.draw(at: sp.position)
                 }
                 NSGraphicsContext.restoreGraphicsState()
+            } else if sp.isGoldStar {
+                // 拉偏架金色助威星花
+                let r: CGFloat = 5.5 + sin(min(1.0, p) * .pi) * 2.2
+                ctx.translateBy(x: sp.position.x, y: sp.position.y)
+                ctx.rotate(by: p * 2.4)
+                ctx.setFillColor(NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.16, alpha: 0.98).cgColor)
+                ctx.setStrokeColor(NSColor(calibratedRed: 0.86, green: 0.44, blue: 0.06, alpha: 0.90).cgColor)
+                ctx.setLineWidth(1.0)
+                let star = CGMutablePath()
+                for k in 0..<8 {
+                    let rad = (k % 2 == 0) ? r : r * 0.40
+                    let a = CGFloat(k) * .pi * 0.25
+                    let pt = CGPoint(x: cos(a) * rad, y: sin(a) * rad)
+                    if k == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+                }
+                star.closeSubpath()
+                ctx.addPath(star)
+                ctx.drawPath(using: .fillStroke)
             } else {
                 // Tiny glowing chartreuse 4-point star
                 let r: CGFloat = 3.5 + p * 1.5

@@ -1,0 +1,26 @@
+# Mechanical Keyboard Switch Samples — Attribution & License
+
+All 4 mechanical switch sample packs in this directory are derived from real
+mechanical keyboard recordings released under the **CC0 1.0 Universal (Public
+Domain Dedication)** license on Freesound.org, fully compatible with this
+project's MIT license.
+
+- `linear/` (Cherry MX Red / Linear):
+  - Source: "Keyboard clicking typing Cherry Red Mechanical" by `handygaber`
+  - URL: https://freesound.org/people/handygaber/sounds/499773/
+  - License: CC0 1.0 Universal (Public Domain)
+
+- `tactile/` (Cherry MX Brown / Tactile):
+  - Source: "Cherry MX Brown Mechanical Keyboard Sound.mp3" by `NickTHH`
+  - URL: https://freesound.org/people/NickTHH/sounds/432432/
+  - License: CC0 1.0 Universal (Public Domain)
+
+- `clicky/` (Cherry MX Blue / Clicky):
+  - Source: "Typing (Cherry MX Blue Switches)" by `jameslovescode`
+  - URL: https://freesound.org/people/jameslovescode/sounds/400699/
+  - License: CC0 1.0 Universal (Public Domain)
+
+- `mahjong/` (Thocky / Creamy PBT Mahjong):
+  - Source: "Thocky Keyboard Typing" by `aliyahb`
+  - URL: https://freesound.org/people/aliyahb/sounds/869164/
+  - License: CC0 1.0 Universal (Public Domain)

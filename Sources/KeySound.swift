@@ -8,6 +8,16 @@ import os
 /// Persisted as an Int ("KuroCat.KeySoundProfile"); keep the raw values stable.
 enum KeySoundProfile: Int, CaseIterable {
     case off = 0, linear, tactile, clicky, mahjong
+
+    var sampleSubdirectory: String? {
+        switch self {
+        case .off:     return nil
+        case .linear:  return "Sounds/keys/linear"
+        case .tactile: return "Sounds/keys/tactile"
+        case .clicky:  return "Sounds/keys/clicky"
+        case .mahjong: return "Sounds/keys/mahjong"
+        }
+    }
 }
 
 /// Persisted as an Int ("KuroCat.PurrMode"); keep the raw values stable.
@@ -171,6 +181,82 @@ enum KeySoundSynth {
         return out
     }
 
+    /// Crisp mechanical mouse microswitch click (press down + lighter release rebound).
+    /// `button`: 0 = left (crisp/bright), 1 = right (~17% lower pitch), other = middle/side (deeper).
+    static func synthesizeMouseClick(button: Int, down: Bool, seed: UInt32) -> [Float] {
+        let bucket = (button == 0) ? 0 : (button == 1 ? 1 : 2)
+        let rngSeed = seed &* 17 &+ (down ? 0 : 1) &+ UInt32(bucket) &* 1301 &+ 0x4D4F5553
+        var rng = KeySoundRng(rngSeed)
+
+        let buttonPitch: Float
+        let bodyScale: Float
+        let tauScale: Float
+        switch bucket {
+        case 0:  // Left button: crisp, snappy Omron-style microswitch
+            buttonPitch = 1.00
+            bodyScale = 1.00
+            tauScale = 1.00
+        case 1:  // Right button: ~17% lower pitch, slightly fuller shell resonance
+            buttonPitch = 0.83
+            bodyScale = 1.08
+            tauScale = 1.08
+        default: // Middle / side button: deeper, slightly heavier actuation
+            buttonPitch = 0.72
+            bodyScale = 1.22
+            tauScale = 1.15
+        }
+
+        // Slight ±3% pitch jitter + ±5% level variation to avoid robotic repetition
+        let pitch = (1 + 0.03 * rng.bipolar()) * buttonPitch
+        let level = 1 + 0.05 * rng.bipolar()
+        let duration: Float = down ? 0.034 : 0.026
+        var out = [Float](repeating: 0, count: Int(duration * Float(sampleRate)))
+
+        let relFreq: Float = down ? 1.0 : 1.06
+        let fScale = pitch * relFreq
+
+        var modes: [KeySoundMode] = []
+        var impacts: [KeySoundImpact] = []
+
+        if down {
+            // Stage 1 (0 ms): crisp leaf-spring snap transient
+            modes.append(KeySoundMode(0.0000, 3250 * fScale, 0.28, 0.0018 * tauScale, 0.00005))
+            modes.append(KeySoundMode(0.0000, 5150 * fScale, 0.14, 0.0011 * tauScale, 0.00004))
+            impacts.append(KeySoundImpact(0.0000, 0.032, 6200 * pitch, 2200 * buttonPitch, 0.00030))
+
+            // Stage 2 (2.2 ms): microswitch contact bottom-out + light mouse-shell cavity resonance
+            modes.append(KeySoundMode(0.0022, 1580 * fScale, 0.16 * bodyScale, 0.0032 * tauScale, 0.00009))
+            modes.append(KeySoundMode(0.0022, 540 * fScale, 0.14 * bodyScale, 0.0055 * tauScale, 0.00014))
+            impacts.append(KeySoundImpact(0.0022, 0.014, 3000 * pitch, 700 * buttonPitch, 0.00035))
+        } else {
+            // Release: shorter, lighter rebound snap (~0.55x amplitude of press)
+            modes.append(KeySoundMode(0.0000, 3250 * fScale, 0.18, 0.0014 * tauScale, 0.00005))
+            modes.append(KeySoundMode(0.0000, 5150 * fScale, 0.08, 0.0009 * tauScale, 0.00004))
+            modes.append(KeySoundMode(0.0012, 620 * fScale, 0.09 * bodyScale, 0.0038 * tauScale, 0.00012))
+            impacts.append(KeySoundImpact(0.0000, 0.015, 5600 * pitch, 2000 * buttonPitch, 0.00025))
+        }
+
+        for m in modes { addMode(&out, m) }
+        for imp in impacts { addImpact(&out, imp, &rng) }
+
+        var rawPeak: Float = 1e-6
+        for s in out { rawPeak = max(rawPeak, abs(s)) }
+        let baseGain: Float = 0.95 * level
+        // Balanced against mechanical keyboard clips (0.36 down / 0.18 up); release ~0.55x of press.
+        let ceiling: Float = down ? 0.34 : 0.19
+        let gain = baseGain * min(1, ceiling / max(1e-6, baseGain * rawPeak))
+
+        // ~3 ms fade-out so clips never end on a pop.
+        let fade = min(out.count, sampleRate * 3 / 1000)
+        for i in 0..<out.count {
+            var g = gain
+            let left = out.count - i
+            if left < fade { g *= Float(left) / Float(fade) }
+            out[i] *= g
+        }
+        return out
+    }
+
     /// Gentle ~350 ms dual-tone wind-chime (C6 -> G6 warm fifth) with zero external audio assets.
     static func synthesizeChime() -> [Float] {
         let durationSec: Float = 0.35
@@ -200,6 +286,63 @@ enum KeySoundSynth {
         return out
     }
 
+    /// 极轻的换班出招轻音效（峰值 <= 0.25，短促柔和不吵人）。
+    static func synthesizeSwapCue(style: SkinSwapStyle) -> [Float] {
+        var rng = KeySoundRng(0x53574150 &+ UInt32(style.rawValue) &* 313)
+        let durationSec: Float
+        switch style {
+        case .slap:     durationSec = 0.095
+        case .headbutt: durationSec = 0.130
+        case .ambush:   durationSec = 0.135
+        case .squish:   durationSec = 0.140
+        case .snatch:   durationSec = 0.105
+        }
+        var out = [Float](repeating: 0, count: Int(durationSec * Float(sampleRate)))
+
+        switch style {
+        case .slap:
+            // 轻快软掌“啪”
+            addMode(&out, KeySoundMode(0.000, 195, 0.20, 0.016, 0.0005))
+            addMode(&out, KeySoundMode(0.000, 620, 0.11, 0.009, 0.0003))
+            addImpact(&out, KeySoundImpact(0.000, 0.075, 2200, 480, 0.0045), &rng)
+        case .headbutt:
+            // 两小下软撞“咚-咚”
+            addMode(&out, KeySoundMode(0.000, 145, 0.18, 0.022, 0.0008))
+            addMode(&out, KeySoundMode(0.000, 340, 0.09, 0.011, 0.0005))
+            addImpact(&out, KeySoundImpact(0.000, 0.035, 1100, 180, 0.003), &rng)
+            addMode(&out, KeySoundMode(0.048, 165, 0.22, 0.024, 0.0007))
+            addMode(&out, KeySoundMode(0.048, 410, 0.10, 0.012, 0.0005))
+        case .ambush:
+            // 轻盈“咻-咚”空降落声
+            addImpact(&out, KeySoundImpact(0.000, 0.055, 3200, 900, 0.024), &rng)
+            addMode(&out, KeySoundMode(0.026, 175, 0.22, 0.025, 0.0010))
+            addMode(&out, KeySoundMode(0.026, 460, 0.08, 0.012, 0.0006))
+        case .squish:
+            // 圆滚滚“噗嗡”软弹挤压声
+            addMode(&out, KeySoundMode(0.000, 118, 0.22, 0.038, 0.0035))
+            addMode(&out, KeySoundMode(0.008, 235, 0.13, 0.028, 0.0040))
+            addMode(&out, KeySoundMode(0.022, 310, 0.07, 0.022, 0.0040))
+        case .snatch:
+            // 灵巧“嗖-叮”快抢音
+            addImpact(&out, KeySoundImpact(0.000, 0.045, 3600, 1100, 0.014), &rng)
+            addMode(&out, KeySoundMode(0.012, 880,  0.14, 0.026, 0.0012))
+            addMode(&out, KeySoundMode(0.036, 1318, 0.16, 0.036, 0.0012))
+        }
+
+        var rawPeak: Float = 1e-6
+        for s in out { rawPeak = max(rawPeak, abs(s)) }
+        let ceiling: Float = 0.24
+        let gain = min(1.0, ceiling / rawPeak)
+        let fade = min(out.count, sampleRate / 100) // ~10 ms 尾部淡出
+        for i in 0..<out.count {
+            var g = gain
+            let left = out.count - i
+            if left < fade { g *= Float(left) / Float(fade) }
+            out[i] *= g
+        }
+        return out
+    }
+
     /// Volume slider (0...100) to linear gain; perceptual curve so 50 is clearly "half".
     static func volumeGain(_ volume: Int) -> Float {
         let v = Float(max(0, min(100, volume))) / 100
@@ -207,7 +350,8 @@ enum KeySoundSynth {
     }
 
     /// Unified mood -> normalized purr intensity [0, 1] shared across platforms.
-    /// Petting or sleeping drives cozy purring; anger or dizziness always stops it.
+    /// Petting (fed by gradual `petPurrWarmup` in [0, 1]) or sleeping drives cozy purring;
+    /// anger or dizziness always stops it.
     static func purrTargetLevel(mode: PurrMode, petIntensity: Float, sleepiness: Float,
                                 lieIntensity: Float, angerIntensity: Float,
                                 dizzyIntensity: Float, scruffDizzyIntensity: Float) -> Float {
@@ -215,7 +359,9 @@ enum KeySoundSynth {
         if angerIntensity > 0.08 || max(dizzyIntensity, scruffDizzyIntensity) > 0.08 {
             return 0
         }
-        let pet = max(0, min(1, (petIntensity - 0.10) / 0.55))
+        let u = max(0, min(1, petIntensity))
+        let smooth = u * u * (3 - 2 * u)
+        let pet = pow(smooth, 1.35)
         let sleep = max(max(0, min(1, (sleepiness - 0.50) / 0.40)) * 0.85,
                         max(0, min(1, lieIntensity)))
         let cozy = max(pet, sleep)
@@ -264,8 +410,10 @@ private struct PurrSynth {
         let pi = Float.pi
         let twoPi = Float.pi * 2
         let sr = Float(KeySoundSynth.sampleRate)
-        let attack = 1 / (0.28 * sr)
-        let release = 1 / (0.22 * sr)
+        let previewAttack = 1 / (0.28 * sr)
+        let previewRelease = 1 / (0.22 * sr)
+        let gentleAttack = 1 / (0.45 * sr)
+        let gentleRelease = 1 / (0.38 * sr)
         let breathInc = 1 / (2.45 * sr)
         let alphaHp: Float = 1 - 0.9950
         let alphaLpExhale: Float = 0.030
@@ -277,11 +425,14 @@ private struct PurrSynth {
         var wrote = false
         for i in 0..<frames {
             var desired = target
-            if previewRemaining > 0 {
+            let isPreview = previewRemaining > 0
+            if isPreview {
                 let fade = min(1, Float(previewRemaining) / (0.25 * sr))
                 desired = max(desired, 0.92 * fade)
                 previewRemaining -= 1
             }
+            let attack = isPreview ? previewAttack : gentleAttack
+            let release = isPreview ? previewRelease : gentleRelease
             let step = desired * gain
             if step > env { env = min(step, env + attack) }
             else { env = max(step, env - release) }
@@ -362,13 +513,19 @@ final class KeySoundEngine {
 
     private var profile: KeySoundProfile = .off
     private var gain: Float = 0
-    private var clips: [[Float]] = []
+    /// Real recorded 48 kHz mono WAV sample pools for the active mechanical switch profile:
+    /// index 0 = down, 1 = up, 2 = wideDown (space/enter/shift...), 3 = wideUp.
+    private var keyPools: [[[Float]]] = [[], [], [], []]
+    private var profileCache: [KeySoundProfile: [[[Float]]]] = [:]
+    private var previewToken: UInt64 = 0
+    private var mouseClips: [[Float]] = []
     private var counter: UInt32 = 1
 
     private var purrMode: PurrMode = .off
     private var purrGain: Float = KeySoundSynth.volumeGain(55)
     private var lastPurrTarget: Float = 0
     private var chimeClip: [Float] = []
+    private var swapCueClips: [SkinSwapStyle: [Float]] = [:]
 
     private let lock: UnsafeMutablePointer<os_unfair_lock> = {
         let p = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
@@ -380,6 +537,7 @@ final class KeySoundEngine {
 
     private var retryAudioAt: TimeInterval = 0
     private var lastVariants = [Int](repeating: -1, count: 4)
+    private var lastMouseVariants = [Int](repeating: -1, count: 6)
     private var engine: AVAudioEngine?
     private var stopWork: DispatchWorkItem?
 
@@ -389,10 +547,14 @@ final class KeySoundEngine {
     func configure(profile rawProfile: Int, volume: Int) {
         let p = KeySoundProfile(rawValue: rawProfile) ?? .off
         gain = KeySoundSynth.volumeGain(volume)
-        guard p != profile || (p != .off && clips.isEmpty) else { return }
+        let hasKeySamples = !keyPools[0].isEmpty
+        guard p != profile || (p != .off && (!hasKeySamples || mouseClips.isEmpty)) else { return }
         profile = p
+        previewToken &+= 1
+        lastVariants = [Int](repeating: -1, count: 4)
         if p == .off {
-            clips = []
+            keyPools = [[], [], [], []]
+            mouseClips = []
             os_unfair_lock_lock(lock)
             voices.removeAll()
             let idle = !purr.isActive
@@ -400,15 +562,73 @@ final class KeySoundEngine {
             if idle { scheduleStop() }
             return
         }
-        var built: [[Float]] = []
-        for kind in 0..<4 {
-            let down = (kind & 1) == 0
-            let wide = (kind & 2) != 0
-            for v in 0..<Self.variants {
-                built.append(KeySoundSynth.synthesize(p, down: down, wide: wide, seed: UInt32(v + 1)))
+        keyPools = loadKeySamplePools(for: p)
+        if mouseClips.isEmpty {
+            var builtMouse: [[Float]] = []
+            for bucket in 0..<3 {
+                for down in [true, false] {
+                    for v in 0..<Self.variants {
+                        builtMouse.append(KeySoundSynth.synthesizeMouseClick(button: bucket, down: down, seed: UInt32(v + 1)))
+                    }
+                }
+            }
+            mouseClips = builtMouse
+        }
+    }
+
+    /// Preload real 48 kHz mono WAV samples from `Resources/Sounds/keys/<profile>/` into memory
+    /// so keystrokes trigger with zero audio-thread allocation and zero latency.
+    /// Falls back gracefully to synthesized clips if any bundled WAV is unexpectedly missing.
+    private func loadKeySamplePools(for profile: KeySoundProfile) -> [[[Float]]] {
+        if let cached = profileCache[profile] {
+            return cached
+        }
+        var down: [[Float]] = []
+        var up: [[Float]] = []
+        var wideDown: [[Float]] = []
+        var wideUp: [[Float]] = []
+
+        if let subdir = profile.sampleSubdirectory,
+           let urls = Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: subdir) {
+            let targetFormat = AVAudioFormat(standardFormatWithSampleRate: Double(KeySoundSynth.sampleRate), channels: 1)!
+            for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let name = url.lastPathComponent
+                guard let samples = Self.loadMonoFloatWAV(url: url, targetFormat: targetFormat), !samples.isEmpty else {
+                    continue
+                }
+                if name.hasPrefix("down_") {
+                    down.append(samples)
+                } else if name.hasPrefix("up_") {
+                    up.append(samples)
+                } else if name.hasPrefix("wide_up_") {
+                    wideUp.append(samples)
+                } else if name.hasPrefix("wide_") {
+                    wideDown.append(samples)
+                }
             }
         }
-        clips = built
+
+        // Graceful fallback per bucket if a file is unexpectedly absent.
+        if down.isEmpty {
+            for v in 0..<Self.variants {
+                down.append(KeySoundSynth.synthesize(profile, down: true, wide: false, seed: UInt32(v + 1)))
+            }
+        }
+        if up.isEmpty {
+            for v in 0..<Self.variants {
+                up.append(KeySoundSynth.synthesize(profile, down: false, wide: false, seed: UInt32(v + 1)))
+            }
+        }
+        if wideDown.isEmpty {
+            wideDown = down
+        }
+        if wideUp.isEmpty {
+            wideUp = up
+        }
+
+        let pools = [down, up, wideDown, wideUp]
+        profileCache[profile] = pools
+        return pools
     }
 
     /// Purring mode (PurrMode raw value) and volume (0...100) from settings.
@@ -474,6 +694,25 @@ final class KeySoundEngine {
     func keyDown(wide: Bool) { play(down: true, wide: wide) }
     func keyUp(wide: Bool) { play(down: false, wide: wide) }
 
+    /// Play dedicated mouse microswitch click (follows key sound switch and volume).
+    func mouseClick(button: Int, down: Bool) {
+        guard profile != .off, !mouseClips.isEmpty, gain > 1e-6 else { return }
+        counter = counter &* 1103515245 &+ 12345
+        let bucket = (button == 0) ? 0 : (button == 1 ? 1 : 2)
+        let kind = bucket * 2 + (down ? 0 : 1)
+        var variant = Int((counter >> 16) % UInt32(Self.variants))
+        if variant == lastMouseVariants[kind] { variant = (variant + 1) % Self.variants }
+        lastMouseVariants[kind] = variant
+        let clip = mouseClips[kind * Self.variants + variant]
+        os_unfair_lock_lock(lock)
+        if voices.count >= Self.maxVoices { voices.removeFirst() }
+        voices.append(Voice(samples: clip, pos: 0, gain: gain))
+        os_unfair_lock_unlock(lock)
+        stopWork?.cancel()
+        startEngineIfNeeded()
+        scheduleStop()
+    }
+
     /// Play gentle synthesized ~350 ms dual-tone wind-chime once for Pomodoro alerts.
     /// Automatically stops and releases AVAudioEngine once idle.
     func playPomodoroChime() {
@@ -490,11 +729,85 @@ final class KeySoundEngine {
         scheduleStop()
     }
 
-    /// Short press + release, used when the user picks a switch type or volume in settings.
+    /// 播放极轻的换班出招轻音效，完全跟随现有按键音开关与音量。
+    func playSwapCue(style: SkinSwapStyle) {
+        guard profile != .off, gain > 1e-6 else { return }
+        let clip: [Float]
+        if let cached = swapCueClips[style] {
+            clip = cached
+        } else {
+            let built = KeySoundSynth.synthesizeSwapCue(style: style)
+            swapCueClips[style] = built
+            clip = built
+        }
+        guard !clip.isEmpty else { return }
+        let cueGain = min(0.75, gain * 0.88)
+        os_unfair_lock_lock(lock)
+        if voices.count >= Self.maxVoices { voices.removeFirst() }
+        voices.append(Voice(samples: clip, pos: 0, gain: cueGain))
+        os_unfair_lock_unlock(lock)
+        stopWork?.cancel()
+        startEngineIfNeeded()
+        scheduleStop()
+    }
+
+    private static func loadMonoFloatWAV(url: URL, targetFormat: AVAudioFormat) -> [Float]? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let srcBuffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
+            return nil
+        }
+        do {
+            try file.read(into: srcBuffer)
+        } catch {
+            return nil
+        }
+        if file.processingFormat.sampleRate == targetFormat.sampleRate && file.processingFormat.channelCount == 1,
+           let ch = srcBuffer.floatChannelData?[0] {
+            return Array(UnsafeBufferPointer(start: ch, count: Int(srcBuffer.frameLength)))
+        }
+        guard let converter = AVAudioConverter(from: file.processingFormat, to: targetFormat) else { return nil }
+        let ratio = targetFormat.sampleRate / file.processingFormat.sampleRate
+        let outCap = AVAudioFrameCount(ceil(Double(srcBuffer.frameLength) * ratio)) + 64
+        guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { return nil }
+        var consumed = false
+        var convError: NSError?
+        converter.convert(to: dstBuffer, error: &convError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return srcBuffer
+        }
+        guard convError == nil, dstBuffer.frameLength > 0, let ch = dstBuffer.floatChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: ch, count: Int(dstBuffer.frameLength)))
+    }
+
+    /// Three-stroke cadence preview ("da - da - spacebar") used when picking a switch type or volume in settings.
     func preview() {
-        play(down: true, wide: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
-            self?.play(down: false, wide: false)
+        guard profile != .off, gain > 1e-6 else { return }
+        previewToken &+= 1
+        let token = previewToken
+        let schedule: [(TimeInterval, Bool, Bool)] = [
+            (0.000, true,  false),
+            (0.062, false, false),
+            (0.135, true,  false),
+            (0.197, false, false),
+            (0.285, true,  true),
+            (0.365, false, true),
+        ]
+        for (delay, down, wide) in schedule {
+            if delay == 0 {
+                play(down: down, wide: wide)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.previewToken == token else { return }
+                    self.play(down: down, wide: wide)
+                }
+            }
         }
     }
 
@@ -506,16 +819,23 @@ final class KeySoundEngine {
     }
 
     private func play(down: Bool, wide: Bool) {
-        guard profile != .off, !clips.isEmpty, gain > 0 else { return }
-        counter = counter &* 1103515245 &+ 12345
         let kind = (down ? 0 : 1) + (wide ? 2 : 0)
-        var variant = Int((counter >> 16) % UInt32(Self.variants))
-        if variant == lastVariants[kind] { variant = (variant + 1) % Self.variants }
+        guard profile != .off, gain > 0, kind < keyPools.count else { return }
+        let pool = keyPools[kind]
+        guard !pool.isEmpty else { return }
+        counter = counter &* 1103515245 &+ 12345
+        var variant = Int((counter >> 16) % UInt32(pool.count))
+        if pool.count > 1 && variant == lastVariants[kind] {
+            variant = (variant + 1) % pool.count
+        }
         lastVariants[kind] = variant
-        let clip = clips[kind * Self.variants + variant]
+        let clip = pool[variant]
+        // Subtle ±1.5% level micro-variation so rapid typing feels organic like a real board.
+        let jitterNorm = Float((counter >> 8) & 0xFF) / 127.5 - 1.0
+        let playGain = gain * (1.0 + jitterNorm * 0.015)
         os_unfair_lock_lock(lock)
         if voices.count >= Self.maxVoices { voices.removeFirst() }  // drop the oldest
-        voices.append(Voice(samples: clip, pos: 0, gain: gain))
+        voices.append(Voice(samples: clip, pos: 0, gain: playGain))
         os_unfair_lock_unlock(lock)
         stopWork?.cancel()
         startEngineIfNeeded()

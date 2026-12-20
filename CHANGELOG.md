@@ -2,6 +2,26 @@
 
 All notable changes in **PurrClack** (forked from [chanke17/KuroCat](https://github.com/chanke17/KuroCat) `v1.9.1`) are documented in this file.
 
+## [0.2.0] - 2026-12-20
+
+### Added
+- **4 Authentic Mechanical Keyboard Sound Packs (`Resources/Sounds/keys/`)**:
+  - Bundled 40 Freesound CC0 48kHz WAV samples across 4 switch profiles (`linear`, `tactile`, `clicky`, `mahjong`, 10 samples each covering down/up/wide keys) plus `ATTRIBUTION.txt`, replacing synthesized ~190Hz drum-like thuds.
+- **Dedicated Mouse Microswitch Click Audio (`Sources/KeySound.swift`)**:
+  - Added distinct left/right mouse microswitch click sounds synced to real mouse presses.
+- **5-Cat Personality Face-Off Shift-Change Skit (`Sources/CatPhysics.swift`, `Sources/CatRenderer.swift`)**:
+  - Added character-specific face-to-face shift-change skits when switching between the 5 built-in cats, featuring expressive speech bubbles, vector comic symbols, and typing-assisted "taking sides" ult acceleration.
+
+### Improved
+- **All-5-Cat Limb & Shoulder Seamless Refactor (`Sources/CatRenderer.swift`)**:
+  - Rebuilt limb skeleton and shoulder blending across all 5 built-in cats, eliminating the detached right-shoulder "vertical white pillar" artifact and hard cutoff behind the mouse-holding paw.
+- **Anti-Misclick Petting Purr Curve (`Sources/CatPhysics.swift`, `Sources/KeySound.swift`)**:
+  - Enforced a `3.0s` petting hold threshold (reset immediately on drag to prevent false triggers), followed by a smooth `3.0s–6.5s` purr crescendo and a `1.2s` fade-out tail.
+
+### Removed
+- **Built-in SpongeBob Skin**:
+  - Completely removed the experimental SpongeBob built-in skin and its bundled assets to keep PurrClack focused on its 5 cohesive cat characters.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

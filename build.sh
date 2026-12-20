@@ -21,6 +21,10 @@ cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 if [ -f "$ROOT/Resources/neo_reward_qr.png" ]; then
     cp "$ROOT/Resources/neo_reward_qr.png" "$RES_DIR/neo_reward_qr.png"
 fi
+if [ -d "$ROOT/Resources/Sounds" ]; then
+    rm -rf "$RES_DIR/Sounds"
+    cp -R "$ROOT/Resources/Sounds" "$RES_DIR/Sounds"
+fi
 
 SWIFT_SOURCES=(
     "$ROOT/Sources/KeyMap.swift"

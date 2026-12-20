@@ -203,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
+                KeySoundEngine.shared.mouseClick(button: button, down: isDown)
                 self.wakeToActive()
             }
         }
@@ -775,13 +776,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasToastActive = view.toastActive
         physics.step(dt: dt, windowFrameInScreen: physicsFrame)
         KeySoundEngine.shared.updatePurrMood(
-            petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
+            petIntensity: Float(physics.petPurrWarmup),
             sleepiness: Float(physics.sleepiness),
             lieIntensity: Float(physics.lieIntensity.value),
             angerIntensity: Float(physics.angerIntensity.value),
             dizzyIntensity: Float(physics.dizzyIntensity.value),
             scruffDizzyIntensity: Float(physics.scruffDizzyIntensity.value)
         )
+        if let swapStyle = physics.consumePendingSwapSound() {
+            KeySoundEngine.shared.playSwapCue(style: swapStyle)
+        }
         view.updateHoverAndClickThrough()
         view.tickToast(dt: dt)
 
@@ -796,6 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
             || physics.kbSparkTimer > 0.005
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
+            || physics.petPurrWarmup > 0.01
             || physics.huntIntensity.value > 0.02
             || physics.scruffDrag.value > 0.02 || physics.isChangingLie
             || abs(physics.scruffSwing.value) > 0.01 || abs(physics.scruffSwingY.value) > 0.01

@@ -527,8 +527,82 @@ struct PurrSparkle {
     var position: CGPoint
     var velocity: CGPoint
     var age: CGFloat = 0
-    let lifetime: CGFloat = 0.9
+    var lifetime: CGFloat = 0.9
     let isSleepZ: Bool
+    var isGoldStar: Bool = false
+}
+
+/// 换班小剧场的五种性格招式：按新登场的猫决定。
+enum SkinSwapStyle: Int, CaseIterable {
+    case slap     = 0 // builtin:0 经典小黑猫 — 高冷拍走
+    case headbutt = 1 // builtin:1 暹罗猫 — 炸毛角力顶飞
+    case ambush   = 2 // builtin:2 银虎斑美短 — 空降突袭吓跑
+    case squish   = 3 // builtin:3 橘白猫 — 吨位霸主挤走
+    case snatch   = 4 // builtin:4 三花猫 — 机灵抢键盘
+
+    static func forSkin(_ skin: SkinSpec) -> SkinSwapStyle {
+        switch skin.id {
+        case "builtin:0": return .slap
+        case "builtin:1": return .headbutt
+        case "builtin:2": return .ambush
+        case "builtin:3": return .squish
+        case "builtin:4": return .snatch
+        default:
+            // FNV-1a 32-bit 稳定哈希，确保自定义皮肤每次换班招式一致
+            var hash: UInt32 = 2166136261
+            for b in skin.id.utf8 {
+                hash ^= UInt32(b)
+                hash = hash &* 16777619
+            }
+            return SkinSwapStyle(rawValue: Int(hash % 5)) ?? .slap
+        }
+    }
+
+    /// 返回一对 (新猫台词, 旧猫台词)，已按当前界面语言本地化。
+    func dialogue(variant: Int) -> (newLine: String, oldLine: String) {
+        let pairs: [(String, String)]
+        switch self {
+        case .slap:
+            pairs = [
+                (L("让开。", "Move.", "Уйди."), L("？", "?", "?")),
+                (L("退下。", "Step aside.", "Отойди."), L("溜了…", "Bye...", "Ухожу...")),
+                (L("换班。", "My shift.", "Моя смена."), L("溜了…", "Fine...", "Ладно...")),
+            ]
+        case .headbutt:
+            pairs = [
+                (L("我的位！", "My spot!", "Моё место!"), L("凭啥！", "Says who!", "С чего бы!")),
+                (L("谁怕谁！", "Bring it!", "Ну давай!"), L("啊！", "Whoa!", "Ай!")),
+                (L("让不让！", "Move it!", "Подвинься!"), L("凭啥！", "No way!", "Ни за что!")),
+            ]
+        case .ambush:
+            pairs = [
+                (L("偷袭！", "Ambush!", "Засада!"), L("吓死喵！", "Yikes!", "Ой-ой!")),
+                (L("哈！", "Boo!", "Бу!"), L("闪！", "Run!", "Бегу!")),
+                (L("空降！", "Drop in!", "Сверху!"), L("吓死喵！", "Whoa!", "Мамочки!")),
+            ]
+        case .squish:
+            pairs = [
+                (L("吨位压制", "Heavyweight!", "Тяжеловес!"), L("挤扁了！", "Squished!", "Раздавил!")),
+                (L("挤一挤", "Squeeze in", "Подвинься"), L("好重！", "So heavy!", "Тяжело!")),
+                (L("吨位压制", "Coming thru", "Пропусти"), L("好重！", "Can't move!", "Тяжело!")),
+            ]
+        case .snatch:
+            pairs = [
+                (L("归我啦！", "Mine now!", "Теперь моё!"), L("不讲武德", "Not fair!", "Нечестно!")),
+                (L("先占了！", "Dibs!", "Занято!"), L("哼！", "Hmph!", "Хмф!")),
+                (L("归我啦！", "Too slow!", "Не успел!"), L("不讲武德", "Hey!!", "Эй!!")),
+            ]
+        }
+        return pairs[abs(variant) % pairs.count]
+    }
+
+    static func boostedNewLine(variant: Int) -> String {
+        let lines = [
+            L("多谢老板！", "Thanks boss!", "Спасибо босс!"),
+            L("看招！", "Take this!", "Получай!"),
+        ]
+        return lines[abs(variant) % lines.count]
+    }
 }
 
 struct ScriptedFrameInput {
@@ -696,31 +770,76 @@ final class CatPhysics {
         return rotation[marqueeRotationIndex % rotation.count]
     }
 
-    // MARK: - 换肤过渡动画
+    // MARK: - 换肤过渡动画（5 猫专属小剧场 + 敲键拉偏架）
 
-    enum SkinSwapPhase { case incoming, bump, outgoing }
+    enum SkinSwapPhase { case incoming, standoff, action, settle }
 
     /// 一次换肤过渡的进行状态；旧皮肤与瞳色快照保存在结构里，方便同帧画两只猫。
     struct SkinSwapState {
         var phase: SkinSwapPhase = .incoming
         var elapsed: CGFloat = 0
+        var style: SkinSwapStyle = .slap
         var fromSkin: SkinSpec
         var fromEyeTheme: EyeColorTheme = .neonChartreuse
         var fromOverrideSkinIris: Bool = false
+        var lineVariant: Int = 0
+        var wasBoostedByUser: Bool = false
+        var actionSoundPlayed: Bool = false
     }
 
-    /// 三段时长：新猫滑入 / 顶头 / 旧猫滑出，合计约 2 秒。
-    static let skinSwapIncomingDuration: CGFloat = 0.90
-    static let skinSwapBumpDuration: CGFloat = 0.50
-    static let skinSwapOutgoingDuration: CGFloat = 0.60
-    static let skinSwapTotalDuration = skinSwapIncomingDuration + skinSwapBumpDuration + skinSwapOutgoingDuration
+    /// 四段节点：进场(0..0.60) / 面对面对峙(0.60..1.45) / 亮绝招(1.45..2.35) / 得意落座(2.35..3.00)
+    static let skinSwapIncomingEnd: CGFloat = 0.60
+    static let skinSwapStandoffEnd: CGFloat = 1.45
+    static let skinSwapActionEnd: CGFloat = 2.35
+    static let skinSwapTotalDuration: CGFloat = 3.00
 
     private(set) var skinSwap: SkinSwapState?
     var isSkinSwapping: Bool { skinSwap != nil }
+    private var pendingSwapSoundStyle: SkinSwapStyle?
     /// 上一帧使用的皮肤与瞳色，用来侦测换肤并保留旧外观。
     private var lastRenderSkin: SkinSpec?
     private var lastRenderEyeTheme: EyeColorTheme = .neonChartreuse
     private var lastRenderOverrideSkinIris: Bool = false
+
+    /// 消费一次换班出招轻音效（每个换班最多触发 1 次）。
+    func consumePendingSwapSound() -> SkinSwapStyle? {
+        guard let style = pendingSwapSoundStyle else { return nil }
+        pendingSwapSoundStyle = nil
+        return style
+    }
+
+    /// 敲键“拉偏架”加速大招：进场后段/对峙阶段按任意键立刻助威引爆绝招。
+    func boostSkinSwap() {
+        guard var swap = skinSwap,
+              !swap.wasBoostedByUser,
+              swap.elapsed >= 0.40 && swap.elapsed < Self.skinSwapStandoffEnd else { return }
+        swap.elapsed = Self.skinSwapStandoffEnd
+        swap.phase = .action
+        swap.wasBoostedByUser = true
+        if !swap.actionSoundPlayed {
+            swap.actionSoundPlayed = true
+            pendingSwapSoundStyle = swap.style
+        }
+        skinSwap = swap
+        spawnSwapBoostSparkles()
+    }
+
+    private func spawnSwapBoostSparkles() {
+        let cx = CatPhysics.seatAnchor.x - 10
+        let cy: CGFloat = 128
+        let dirs: [(CGFloat, CGFloat)] = [
+            (-52, -48), (-22, -62), (16, -58), (48, -42), (-38, -14), (36, -16)
+        ]
+        for (vx, vy) in dirs {
+            sparkles.append(PurrSparkle(
+                position: CGPoint(x: cx + CGFloat.random(in: -12...12), y: cy + CGFloat.random(in: -10...10)),
+                velocity: CGPoint(x: vx + CGFloat.random(in: -8...8), y: vy + CGFloat.random(in: -8...8)),
+                lifetime: 0.72,
+                isSleepZ: false,
+                isGoldStar: true
+            ))
+        }
+    }
 
     /// 启动时记录初始皮肤，避免首次切换皮肤前 `lastRenderSkin` 为空。
     func seedSkinSwap(_ skin: SkinSpec, eyeTheme: EyeColorTheme, overrideSkinIris: Bool) {
@@ -728,6 +847,7 @@ final class CatPhysics {
         lastRenderEyeTheme = eyeTheme
         lastRenderOverrideSkinIris = overrideSkinIris
         skinSwap = nil
+        pendingSwapSoundStyle = nil
     }
 
     /// 切换皮肤后立刻同步换肤状态，避免首次重绘在 `step()` 之前出现 1 帧瞬间跳变。
@@ -742,15 +862,25 @@ final class CatPhysics {
         let enabled = CatSettings.shared.skinSwapAnimation
         if !enabled {
             skinSwap = nil
+            pendingSwapSoundStyle = nil
         } else if var swap = skinSwap {
             swap.elapsed += dt
             if swap.elapsed >= Self.skinSwapTotalDuration {
                 skinSwap = nil
             } else {
-                let bumpEnd = Self.skinSwapIncomingDuration + Self.skinSwapBumpDuration
-                swap.phase = swap.elapsed < Self.skinSwapIncomingDuration
-                    ? .incoming
-                    : (swap.elapsed < bumpEnd ? .bump : .outgoing)
+                if swap.elapsed < Self.skinSwapIncomingEnd {
+                    swap.phase = .incoming
+                } else if swap.elapsed < Self.skinSwapStandoffEnd {
+                    swap.phase = .standoff
+                } else if swap.elapsed < Self.skinSwapActionEnd {
+                    swap.phase = .action
+                    if !swap.actionSoundPlayed {
+                        swap.actionSoundPlayed = true
+                        pendingSwapSoundStyle = swap.style
+                    }
+                } else {
+                    swap.phase = .settle
+                }
                 skinSwap = swap
             }
         }
@@ -766,21 +896,27 @@ final class CatPhysics {
         else {
             // 关闭换肤动画或切入/切出小豆泥/比格时立刻结束残留过渡，避免拖尾占用重绘。
             skinSwap = nil
+            pendingSwapSoundStyle = nil
             return
         }
-        // 新猫滑入顶头时唤醒熟睡/眩晕状态，避免两只猫趴睡或晕倒着互相滑动。
+        // 新猫入场换班时唤醒熟睡/眩晕状态，避免两只猫趴睡或晕倒着互相滑动。
         sleepiness = 0
         isYawning = false
         yawnAmount = 0
         dizzyTimer = 0
         fastMouseDuration = 0
         mouseHuntTarget = 0
+        pendingSwapSoundStyle = nil
         skinSwap = SkinSwapState(
             phase: .incoming,
             elapsed: 0,
+            style: SkinSwapStyle.forSkin(skin),
             fromSkin: previous,
             fromEyeTheme: lastRenderEyeTheme,
-            fromOverrideSkinIris: lastRenderOverrideSkinIris
+            fromOverrideSkinIris: lastRenderOverrideSkinIris,
+            lineVariant: Int.random(in: 0..<6),
+            wasBoostedByUser: false,
+            actionSoundPlayed: false
         )
     }
 
@@ -811,6 +947,7 @@ final class CatPhysics {
     }
     private(set) var dizzyPhase: CGFloat = 0
     private(set) var isScruffDragging = false
+    private(set) var isWindowDragging = false
     private var scruffDragDx: CGFloat = 0
     private var scruffDragDy: CGFloat = 0
     private var scruffDragAccumX: CGFloat = 0
@@ -829,6 +966,20 @@ final class CatPhysics {
     private var angerBurstTimer: CGFloat = 0
     private var angerCooldown: CGFloat = 0
     var mouseOffset = Spring2D(.zero)
+    #if PREVIEW_HARNESS
+    /// 离线渲染校验专用（仅 -D PREVIEW_HARNESS 编译时存在，正式 App 不含此代码）：
+    /// 强制进入「握鼠标」姿态并注入指定的光标偏移，让离线多姿态截图可复现。
+    var previewMouseOffset: CGPoint? = nil
+    /// 0=不打字 1=右手打字 2=双手打字
+    var previewTypingMode = 0
+    #endif
+    /// 离线渲染校验：0=跟随真实鼠标 1=强制握鼠标 2=强制待机不碰鼠标。
+    /// 正式 App 中恒为 0（只有 PREVIEW_HARNESS 构建会置位），不影响任何线上行为。
+    var previewMouseMode = 0
+    #if PREVIEW_HARNESS
+    /// 离线校验开关：true = 复现改造前的旧几何，用于前后 A/B 对比。
+    static var previewLegacyGeometry = false
+    #endif
     var mousePressLeft = Spring1D(0)
     var mousePressRight = Spring1D(0)
     var mousePressMiddle = Spring1D(0)
@@ -922,6 +1073,8 @@ final class CatPhysics {
     // Petting state
     private(set) var petHeadIntensity: CGFloat = 0  // 0..1 -> happy closed lime lines
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
+    private(set) var petHoldDuration: Double = 0    // continuous petting seconds before purr threshold (3.0s)
+    private(set) var petPurrWarmup: CGFloat = 0     // 0..1 -> gradual purr swell & lingering release
     private(set) var totalPetSessions: Int = UserDefaults.standard.integer(forKey: "KuroCat.PetCount")
     private var petStrokeAccumulator: CGFloat = 0
     private var lastPetTime: CFTimeInterval = 0
@@ -1024,6 +1177,7 @@ final class CatPhysics {
 
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil, badgeLabel: String? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
+        boostSkinSwap()
         let vk = key.visualKey
         keyGlow[vk] = 1.0
 
@@ -1162,6 +1316,12 @@ final class CatPhysics {
 
     /// Called by OverlayWindow when the user drags the cat window (triggers scruff-pickup posture when enabled!).
     func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
+        isWindowDragging = dragging
+        if dragging {
+            // Dragging the cat or panel immediately clears petting accumulation so moving never triggers purr.
+            petHoldDuration = 0
+            petPurrWarmup = 0
+        }
         let effectiveDragging = dragging && CatSettings.shared.enableDragAnimation
         let wasDragging = isScruffDragging
         isScruffDragging = effectiveDragging
@@ -1262,7 +1422,8 @@ final class CatPhysics {
 
     /// Called by the overlay window when cursor strokes across the cat's head or body.
     func registerPetStroke(canvasPoint: CGPoint, delta: CGFloat, isHead: Bool, at timestamp: CFTimeInterval? = nil) {
-        guard CatSettings.shared.petInteraction else { return }
+        guard CatSettings.shared.petInteraction,
+              !isWindowDragging, !isScruffDragging, scruffDrag.value <= 0.05 else { return }
         let now = timestamp ?? CACurrentMediaTime()
         lastPetTime = now
         petCursorCanvasPos = canvasPoint
@@ -1371,6 +1532,40 @@ final class CatPhysics {
                     velocity: CGPoint(x: CGFloat.random(in: -10...10), y: -24),
                     isSleepZ: false
                 ))
+            }
+        }
+
+        // 1b. Petting purr threshold & warmup:
+        //     - 0.0s ~ 3.0s continuous petting: silent (petPurrWarmup == 0) to prevent accidental pass-by purrs.
+        //     - >= 3.0s: smoothly swells 0 -> 1 over 3.5s (3.0s ~ 6.5s).
+        //     - On release: ~1.2s gentle fade-out if purring had started; fast decay to 0 if under 3.0s.
+        //     - Dragging (panel or scruff), anger, or dizziness immediately resets all petting purr timers.
+        let isBlockedForPurr = isWindowDragging
+            || isScruffDragging
+            || scruffDrag.value > 0.05
+            || angerIntensity.value > 0.08
+            || max(dizzyIntensity.value, scruffDizzyIntensity.value) > 0.08
+        if isBlockedForPurr {
+            petHoldDuration = 0
+            petPurrWarmup = 0
+        } else {
+            let activelyPetting = (now - lastPetTime <= 0.35) && max(petHeadIntensity, petBodyIntensity) > 0.18
+            if activelyPetting {
+                petHoldDuration += Double(dt)
+                if petHoldDuration >= 3.0 {
+                    petPurrWarmup = min(1.0, petPurrWarmup + dt / 3.5)
+                } else {
+                    petPurrWarmup = 0
+                }
+            } else {
+                if petPurrWarmup > 0 {
+                    petPurrWarmup = max(0, petPurrWarmup - dt / 1.2)
+                    if petPurrWarmup == 0 {
+                        petHoldDuration = 0
+                    }
+                } else {
+                    petHoldDuration = max(0, petHoldDuration - Double(dt) * 5.0)
+                }
             }
         }
 
@@ -1652,6 +1847,13 @@ final class CatPhysics {
         let targetMouseDy = max(-4.0, min(4.0, rotVelDy * 0.0045))
         mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
         mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+        #if PREVIEW_HARNESS
+        if let pm = previewMouseOffset {
+            mouseOffset.target = pm
+            mouseOffset.x.value = pm.x
+            mouseOffset.y.value = pm.y
+        }
+        #endif
         mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
         mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
         mousePressMiddle.step(dt: dt, stiffness: 400, damping: 24)
@@ -1786,7 +1988,7 @@ final class CatPhysics {
             leftPaw.target = KeyboardLayout.canvasPoint(for: lk)
             leftPawTyping = true
             leftPawOnMouse = false
-        } else if (mouseRecent || (isTabletActive && engine.isPenInProximity)) && sleepiness < 0.3 {
+        } else if (previewMouseMode == 1 || (previewMouseMode == 0 && (mouseRecent || (isTabletActive && engine.isPenInProximity)))) && sleepiness < 0.3 {
             if isTabletActive {
                 let nib = tabletNib.point
                 leftPaw.target = usesDouniDesk ? CGPoint(x: nib.x + 6, y: nib.y - 7) : stylusPawGrip
@@ -1833,7 +2035,15 @@ final class CatPhysics {
             rightPaw.target = KeyboardLayout.canvasPoint(for: rk)
             rightPawTyping = true
         } else {
-            rightPaw.target = CatPhysics.rightPawRest
+            // 身体微侧身去够鼠标时，右爪随躯干轻微右移并自然停在键盘边缘，
+            // 保持优雅收爪，不强行拉离休息位导致右臂变形。
+            #if PREVIEW_HARNESS
+            let legacy = CatPhysics.previewLegacyGeometry
+            #else
+            let legacy = false
+            #endif
+            let leanShift = legacy ? 0.0 : max(0.0, -bodyTilt.value) * 14.0
+            rightPaw.target = CGPoint(x: CatPhysics.rightPawRest.x + leanShift, y: CatPhysics.rightPawRest.y)
             rightPawTyping = false
         }
 
@@ -1884,6 +2094,17 @@ final class CatPhysics {
         tailCurl.step(dt: dt, stiffness: 135, damping: 10.5)
         tailAgility.step(dt: dt, stiffness: 40, damping: 10)
 
+        #if PREVIEW_HARNESS
+        if previewTypingMode >= 1 {
+            rightPaw.target = CGPoint(x: 206, y: 244)
+            rightPawTyping = true
+        }
+        if previewTypingMode == 2 {
+            leftPaw.target = CGPoint(x: 170, y: 244)
+            leftPawTyping = true
+            leftPawOnMouse = false
+        }
+        #endif
         leftPaw.step(dt: dt, stiffness: 360, damping: 24)
         rightPaw.step(dt: dt, stiffness: 360, damping: 24)
         hindFoot.step(dt: dt, stiffness: 320, damping: 22)
@@ -1895,21 +2116,21 @@ final class CatPhysics {
         var targetBodyTilt: CGFloat = 0
         var targetBodyYaw: CGFloat = 0
         if leftPawOnMouse && !rightPawTyping {
-            targetShiftX = 0
-            targetBodyTilt = -0.28 - mouseReach * 0.06
-            targetBodyYaw = -0.74 - mouseReach * 0.16
+            targetShiftX = -4 - mouseReach * 3
+            targetBodyTilt = -0.24 - mouseReach * 0.05
+            targetBodyYaw = -0.45 - mouseReach * 0.08
         } else if leftPawOnMouse && rightPawTyping {
-            targetShiftX = 0
-            targetBodyTilt = -0.16 - mouseReach * 0.04 + (rightPaw.point.x - 196) * 0.0008
-            targetBodyYaw = -0.42 - mouseReach * 0.10
+            targetShiftX = -2
+            targetBodyTilt = -0.16 - mouseReach * 0.04 + (rightPaw.point.x - 196) * 0.0007
+            targetBodyYaw = -0.30 - mouseReach * 0.06
         } else if leftPawTyping || rightPawTyping {
             let avgX = ((leftPawTyping ? leftPaw.point.x : 184) + (rightPawTyping ? rightPaw.point.x : 184)) * 0.5
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
         bodyShiftX.target = max(-18, min(16, targetShiftX))
-        bodyTilt.target = max(-0.38, min(0.16, targetBodyTilt)) + scruffSwing.value * scruff
-        bodyYaw.target = max(-0.95, min(0.95, targetBodyYaw))
+        bodyTilt.target = max(-0.54, min(0.16, targetBodyTilt)) + scruffSwing.value * scruff
+        bodyYaw.target = max(-0.98, min(0.98, targetBodyYaw))
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
 
@@ -2033,7 +2254,8 @@ final class CatPhysics {
 
         // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt!)
         if now - lastPetTime > 0.28 {
-            headTilt.target = (bodyTilt.target * 0.50 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway) * (1.0 - classicSleepBlend)
+            let bodyTiltCoupling: CGFloat = leftPawOnMouse ? 0.65 : 0.50
+            headTilt.target = (bodyTilt.target * bodyTiltCoupling + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway) * (1.0 - classicSleepBlend)
         }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
